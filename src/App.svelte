@@ -113,6 +113,11 @@
 <svelte:window onkeydown={onKey} onbeforeunload={beforeUnload} onstorage={onStorage} />
 
 <div class="app">
+  {#if app.stackSwitchingSupported === false}
+    <div class="compat-banner" role="status" aria-label="Browser compatibility warning">
+      WebAssembly stack switching is unavailable in this browser. Some Python features, including on-demand package loading, may not work. Check your browser security settings or use a browser with JSPI support.
+    </div>
+  {/if}
   {#if app.backup.changedAt !== null}
     <div class="backup-banner" role="region" aria-label="Backup reminder">
       <span>{elapsedSinceBackup(app.backup.changedAt)} since you last backed up. Changes could be lost if you leave. <button class="backup-link" onclick={() => app.downloadAll()} disabled={app.busy || app.backupDownloading}>Download all data</button> before leaving this site.</span>
@@ -240,7 +245,8 @@
     height: 100vh;
     overflow: hidden;
   }
-  .backup-banner {
+  .backup-banner,
+  .compat-banner {
     flex: none;
     display: flex;
     justify-content: center;

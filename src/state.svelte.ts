@@ -64,6 +64,7 @@ class AppState {
   status = $state<'starting' | 'ready' | 'error'>('starting');
   statusText = $state('Starting Python…');
   pythonVersion = $state('');
+  stackSwitchingSupported = $state<boolean | null>(null);
   busy = $state(false);
   busyTarget = $state('');
   tree = $state<Record<string, FileEntry[]>>({});
@@ -84,6 +85,7 @@ class AppState {
   variablesVersion = $state(0);
   backup = $state(load<BackupStatus>('backup', { changedAt: null, changeCount: 0 }));
   backupDownloading = $state(false);
+  backupRestoring = $state(false);
 
   private toastId = 0;
 
@@ -96,6 +98,7 @@ class AppState {
     try {
       const info = await python.ready;
       this.pythonVersion = info.python;
+      this.stackSwitchingSupported = info.stackSwitching;
       this.status = 'ready';
       this.statusText = 'Ready';
     } catch (e: any) {
@@ -107,7 +110,6 @@ class AppState {
     if (!top.length && !localStorage.getItem('pycode:seeded')) {
       for (const [rel, content] of Object.entries(sampleFiles())) await python.call('write', `${ROOT}/${rel}`, content);
       localStorage.setItem('pycode:seeded', '1');
-      this.markBackupChanged();
       await this.refresh(ROOT);
     }
     const ws = load<{ tabs: string[]; active: string | null }>('workspace', { tabs: [], active: null });
@@ -130,6 +132,43 @@ class AppState {
       }
     } else if (e.event === 'status') {
       this.statusText = e.data.text;
+    }
+  }
+
+  async restoreBackup(file: File) {
+    if (this.busy || this.backupDownloading || this.backupRestoring) return;
+    this.backupRestoring = true;
+    try {
+      const entries: FileEntry[] = await python.call('list', ROOT);
+      if (entries.length && !window.confirm('Restoring this backup will replace all files in your current workspace and all saved pycode browser data. This cannot be undone. Continue?')) return;
+
+      const stateText: string = await python.call('restoreZip', new Uint8Array(await file.arrayBuffer()));
+      const state: unknown = JSON.parse(stateText);
+      if (!Array.isArray(state) || state.some((entry) =>
+        !Array.isArray(entry) ||
+        entry.length !== 2 ||
+        typeof entry[0] !== 'string' ||
+        !entry[0].startsWith('pycode:') ||
+        entry[0] === 'pycode:backup' ||
+        (entry[1] !== null && typeof entry[1] !== 'string'),
+      )) {
+        throw new Error('The backup contains invalid pycode browser data.');
+      }
+
+      for (const key of Object.keys(localStorage)) {
+        if (key.startsWith('pycode:')) localStorage.removeItem(key);
+      }
+      for (const [key, value] of state as [string, string | null][]) {
+        if (value !== null) localStorage.setItem(key, value);
+      }
+      this.backup = { changedAt: null, changeCount: 0 };
+      this.persistBackup();
+      this.toast('success', 'Backup restored. Reloading pycode…');
+      window.setTimeout(() => window.location.reload(), 800);
+    } catch (e: any) {
+      this.toast('error', `Backup restore failed: ${e?.message ?? e}`);
+    } finally {
+      this.backupRestoring = false;
     }
   }
 
@@ -291,7 +330,7 @@ class AppState {
       const url = URL.createObjectURL(new Blob([bytes as BlobPart], { type: 'application/zip' }));
       const a = document.createElement('a');
       a.href = url;
-      a.download = `pycode-backup-${new Date().toISOString().slice(0, 10)}.zip`;
+      a.download = `pycode-backup-${new Date().toISOString().replace(/[:.]/g, '-')}.zip`;
       a.click();
       setTimeout(() => URL.revokeObjectURL(url), 10_000);
       this.clearBackup(changeCount);

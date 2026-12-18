@@ -103,6 +103,10 @@ let kernel: any;
 let ready: Promise<void>;
 let syncTimer: ReturnType<typeof setTimeout> | null = null;
 
+function supportsStackSwitching() {
+  return 'Suspending' in WebAssembly || 'Suspender' in WebAssembly;
+}
+
 function syncFs(): Promise<void> {
   return new Promise((resolve) => py.FS.syncfs(false, () => resolve()));
 }
@@ -206,7 +210,11 @@ const handlers: Record<string, (...args: any[]) => any> = {
   async init(opts) {
     ready = init(opts);
     await ready;
-    return { python: py.runPython('import sys; sys.version.split()[0]'), packages: Object.keys((py as any).loadedPackages ?? {}) };
+    return {
+      python: py.runPython('import sys; sys.version.split()[0]'),
+      stackSwitching: supportsStackSwitching(),
+      packages: Object.keys((py as any).loadedPackages ?? {}),
+    };
   },
 
   /* ---- files ---- */
@@ -241,6 +249,104 @@ with zipfile.ZipFile('/tmp/pycode-backup.zip', 'w', compression=zipfile.ZIP_DEFL
       globals.destroy();
     }
     return py.FS.readFile('/tmp/pycode-backup.zip');
+  },
+  async restoreZip(data: Uint8Array) {
+    py.FS.writeFile('/tmp/pycode-restore.zip', data);
+    const state = py.runPython(`
+import json
+import os
+import shutil
+import stat
+import tempfile
+import zipfile
+
+archive_path = '/tmp/pycode-restore.zip'
+stage = tempfile.mkdtemp(prefix='.pycode-restore-', dir='/workspace')
+old = None
+try:
+    with zipfile.ZipFile(archive_path) as archive:
+        if archive.testzip() is not None:
+            raise ValueError('The backup ZIP is corrupt.')
+        state_entries = [item for item in archive.infolist() if item.filename == 'pycode-state.json']
+        if len(state_entries) != 1 or state_entries[0].is_dir():
+            raise ValueError('The backup ZIP is missing pycode browser data.')
+        state = json.loads(archive.read(state_entries[0]).decode('utf-8'))
+        if not isinstance(state, list):
+            raise ValueError('The backup contains invalid pycode browser data.')
+        keys = set()
+        for item in state:
+            if (not isinstance(item, list) or len(item) != 2 or
+                not isinstance(item[0], str) or not item[0].startswith('pycode:') or
+                item[0] == 'pycode:backup' or item[0] in keys or
+                (item[1] is not None and not isinstance(item[1], str))):
+                raise ValueError('The backup contains invalid pycode browser data.')
+            keys.add(item[0])
+
+        seen = set()
+        for item in archive.infolist():
+            if item is state_entries[0]:
+                continue
+            name = item.filename
+            if '\\\\' in name or name.startswith('/'):
+                raise ValueError('The backup contains an unsafe file path.')
+            parts = name.rstrip('/').split('/')
+            if not parts or any(part in ('', '.', '..') for part in parts):
+                raise ValueError('The backup contains an unsafe file path.')
+            if parts[0].startswith(('.pycode-restore-', '.pycode-previous-')):
+                raise ValueError('The backup contains a reserved file path.')
+            path = '/'.join(parts)
+            if path in seen:
+                raise ValueError('The backup contains duplicate file paths.')
+            seen.add(path)
+            mode = (item.external_attr >> 16) & 0o170000
+            if mode not in (0, stat.S_IFREG, stat.S_IFDIR):
+                raise ValueError('The backup contains an unsupported file type.')
+            if mode == stat.S_IFDIR and not item.is_dir():
+                raise ValueError('The backup contains an unsupported file type.')
+            target = os.path.join(stage, *parts)
+            if item.is_dir():
+                os.makedirs(target, exist_ok=True)
+            else:
+                os.makedirs(os.path.dirname(target), exist_ok=True)
+                with archive.open(item) as source, open(target, 'wb') as destination:
+                    shutil.copyfileobj(source, destination)
+
+    old = tempfile.mkdtemp(prefix='.pycode-previous-', dir='/workspace')
+    original_names = [
+        name for name in os.listdir('/workspace')
+        if os.path.join('/workspace', name) not in (stage, old)
+    ]
+    moved_old = []
+    moved_new = []
+    try:
+        for name in original_names:
+            os.rename(os.path.join('/workspace', name), os.path.join(old, name))
+            moved_old.append(name)
+        for name in os.listdir(stage):
+            os.rename(os.path.join(stage, name), os.path.join('/workspace', name))
+            moved_new.append(name)
+    except Exception:
+        for name in moved_new:
+            path = os.path.join('/workspace', name)
+            if os.path.isdir(path):
+                shutil.rmtree(path)
+            elif os.path.exists(path):
+                os.remove(path)
+        for name in moved_old:
+            os.rename(os.path.join(old, name), os.path.join('/workspace', name))
+        raise
+    shutil.rmtree(old)
+    old = None
+finally:
+    if os.path.exists(stage):
+        shutil.rmtree(stage)
+    if old and os.path.exists(old) and not os.listdir(old):
+        os.rmdir(old)
+    os.remove(archive_path)
+json.dumps(state)
+`);
+    await syncFs();
+    return state;
   },
   async write(path: string, data: string | Uint8Array) {
     const dir = path.slice(0, path.lastIndexOf('/'));

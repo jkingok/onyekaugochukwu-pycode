@@ -28,7 +28,7 @@ export class PythonEngine {
   private listeners = new Set<Listener>();
   private interrupt: Int32Array | null = null;
   private stdin: Int32Array | null = null;
-  ready!: Promise<{ python: string }>;
+  ready!: Promise<{ python: string; stackSwitching: boolean }>;
   /** Ctrl+C can stop code cleanly only on cross-origin-isolated pages. */
   canInterrupt = false;
 

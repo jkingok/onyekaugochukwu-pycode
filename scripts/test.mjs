@@ -4,7 +4,7 @@
 // 2. dist/ served over http, like GitHub Pages: service worker, isolation, offline.
 import puppeteer from 'puppeteer-core';
 import { createServer } from 'node:http';
-import { readFileSync, existsSync, statSync, mkdirSync } from 'node:fs';
+import { readFileSync, existsSync, statSync, mkdirSync, readdirSync } from 'node:fs';
 import { resolve, join, extname } from 'node:path';
 
 mkdirSync('test-output', { recursive: true });
@@ -60,25 +60,43 @@ console.log('\nSingle file (file://)');
   await p.goto('file://' + resolve('dist/pycode.html'));
   await ready(p);
   check(`starts (${((Date.now() - t0) / 1000).toFixed(1)}s)`, true);
+  const stackSwitchingSupported = await p.evaluate(() => window.pycode.app.stackSwitchingSupported);
+  check('browser compatibility warning matches the startup probe',
+    (await p.$('.compat-banner') !== null) === !stackSwitchingSupported,
+    `startup probe returned ${stackSwitchingSupported}`);
   await p.waitForFunction(() => window.pycode.app.tree['/workspace']?.some((f) => f.name === 'welcome.py'), { timeout: 20000 }).catch(() => {});
   const top = await p.evaluate(() => (window.pycode.app.tree['/workspace'] ?? []).map((f) => f.name));
   check('sample files are created', ['data', 'examples', 'notebooks', 'welcome.py'].every((n) => top.includes(n)), top);
   check('opens on the welcome page, no tabs', await p.evaluate(() => !!document.querySelector('.welcome') && window.pycode.app.tabs.length === 0));
-  check('backup reminder appears after stored data changes', await p.$('.backup-banner') !== null);
+  check('a fresh workspace does not show a backup reminder', await p.$('.backup-banner') === null);
   const leavePrompt = await p.evaluate(() => {
     const event = new Event('beforeunload', { cancelable: true });
     window.dispatchEvent(event);
     return event.defaultPrevented;
   });
-  check('changed data triggers the browser leave-site warning', leavePrompt);
+  check('a fresh workspace does not trigger the browser leave-site warning', !leavePrompt);
 
-  const backupPath = resolve('test-output', `pycode-backup-${new Date().toISOString().slice(0, 10)}.zip`);
+  await p.evaluate(() => window.pycode.app.writeFile('/workspace/backup-test.txt', 'original'));
+  check('stored data changes show the backup reminder', await p.$('.backup-banner') !== null);
+  const dirtyLeavePrompt = await p.evaluate(() => {
+    const event = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(event);
+    return event.defaultPrevented;
+  });
+  check('workspace edits still trigger the browser leave-site warning', dirtyLeavePrompt);
+  const backupPattern = /^pycode-backup-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z\.zip$/;
+  const previousBackups = new Set(readdirSync('test-output'));
   const downloads = await p.createCDPSession();
   await downloads.send('Page.setDownloadBehavior', { behavior: 'allow', downloadPath: resolve('test-output') });
   await p.evaluate(() => window.pycode.app.downloadAll());
   await p.waitForFunction(() => !document.querySelector('.backup-banner'), { timeout: 30000 });
-  for (let i = 0; i < 100 && !existsSync(backupPath); i++) await sleep(100);
-  check('Download all creates a ZIP and clears the reminder', existsSync(backupPath) && statSync(backupPath).size > 0);
+  let backupPath;
+  for (let i = 0; i < 100; i++) {
+    backupPath = readdirSync('test-output').filter((name) => backupPattern.test(name) && !previousBackups.has(name)).map((name) => resolve('test-output', name)).at(-1);
+    if (backupPath) break;
+    await sleep(100);
+  }
+  check('Download all creates a timestamped ZIP and clears the reminder', !!backupPath && existsSync(backupPath) && statSync(backupPath).size > 0);
 
   // Terminal: run a script that asks for input.
   await typeTerm(p, 'python welcome.py');
@@ -221,6 +239,21 @@ console.log('\nSingle file (file://)');
   check('files persist after reload', after.includes('demo.py') && after.includes('test.ipynb') && after.includes('note.txt'), after);
   check('open tabs are restored', await p.evaluate(() => window.pycode.app.tabs.some((t) => t.path.endsWith('test.ipynb'))));
   check('no page errors', errors.length === 0, errors.join('\n'));
+
+  await p.evaluate(() => window.pycode.app.writeFile('/workspace/backup-test.txt', 'modified'));
+  const backupBytes = Array.from(readFileSync(backupPath));
+  const reload = p.waitForNavigation({ timeout: 30000 });
+  const restoreResult = await p.evaluate(async (bytes) => {
+    const confirmations = [];
+    window.confirm = (message) => (confirmations.push(message), true);
+    await window.pycode.app.restoreBackup(new File([new Uint8Array(bytes)], 'backup.zip', { type: 'application/zip' }));
+    return confirmations;
+  }, backupBytes);
+  await reload;
+  await ready(p);
+  const restoredContent = await p.evaluate(() => window.pycode.python.call('read', '/workspace/backup-test.txt'));
+  check('restoring a backup warns before replacing a non-empty workspace', restoreResult.length === 1 && /replace all files/.test(restoreResult[0]));
+  check('restoring a backup replaces workspace files and reloads', restoredContent === 'original');
   await p.close();
 }
 
