@@ -1,16 +1,9 @@
 <script lang="ts">
   import { app } from '../state.svelte';
-  import { lock } from '../lib/assets';
-  import { files } from 'virtual:pycode-assets';
+  import { dotnet } from '../dotnet/client';
 
   const isSingleFile = import.meta.env.MODE === 'single';
   const hosted = location.protocol.startsWith('http');
-  const bundled = new Set(Object.keys(files).filter((f) => f.startsWith('pkg/')).map((f) => f.slice(4)));
-  const featured = ['numpy', 'pandas', 'polars', 'duckdb', 'pyarrow', 'matplotlib', 'seaborn', 'scipy', 'scikit-learn', 'statsmodels', 'openpyxl', 'pytest'];
-  const pkgs = featured
-    .map((n) => lock.packages[n])
-    .filter(Boolean)
-    .map((p) => ({ name: p.name, version: (p as any).version as string, offline: bundled.has(p.file_name) }));
   let backupInput: HTMLInputElement;
 </script>
 
@@ -33,15 +26,13 @@
       </select>
     </label>
     <label class="row check"><input type="checkbox" bind:checked={app.settings.autoSave} onchange={() => app.saveSettings()} /> Save files automatically</label>
-    <label class="row check"><input type="checkbox" bind:checked={app.settings.formatOnSave} onchange={() => app.saveSettings()} /> Format Python files when saving (Ruff)</label>
+    <label class="row check"><input type="checkbox" bind:checked={app.settings.formatOnSave} onchange={() => app.saveSettings()} /> Format C# files when saving</label>
   </section>
 
   <section>
     <h3>Keyboard shortcuts</h3>
     <dl>
-      <dt><kbd>F5</kbd></dt><dd>Run the current Python file</dd>
-      <dt><kbd>Shift</kbd>+<kbd>Enter</kbd></dt><dd>Run a notebook cell and move on</dd>
-      <dt><kbd>Ctrl</kbd>+<kbd>Enter</kbd></dt><dd>Run a notebook cell and stay</dd>
+      <dt><kbd>F5</kbd></dt><dd>Run the current C# file</dd>
       <dt><kbd>Ctrl</kbd>+<kbd>S</kbd></dt><dd>Save</dd>
       <dt><kbd>Ctrl</kbd>+<kbd>Space</kbd></dt><dd>Show suggestions</dd>
       <dt><kbd>F12</kbd></dt><dd>Go to definition</dd>
@@ -53,18 +44,18 @@
   </section>
 
   <section>
-    <h3>Packages</h3>
-    <p>Python {app.pythonVersion}. These are ready to import{isSingleFile ? '' : ' and work offline'}:</p>
-    <ul class="pkgs">
-      {#each pkgs as p}<li><code>{p.name}</code> {p.version}{#if !p.offline}&nbsp;<span class="online">· downloads when first used</span>{/if}</li>{/each}
-    </ul>
-    <p>Install others in the terminal with <code>pip install name</code> (needs internet). Packages with compiled code that hasn't been built for the browser, such as TensorFlow and PyTorch, can't be installed.</p>
+    <h3>C# and .NET</h3>
+    <p>C# {app.csharpVersion} on .NET {app.dotnetVersion}, compiled by Roslyn (the real C# compiler) and run by .NET's WebAssembly runtime, all in this browser{isSingleFile ? '' : ', offline'}.</p>
+    <p>Programs work like a .NET 10 console app: the usual <code>using</code>s are already there (<code>System</code>, <code>System.Linq</code>, <code>System.IO</code>, collections, tasks), and nullable warnings are on. A file with top-level statements is compiled with the other <code>.cs</code> files in its folder that only hold classes, records and so on.</p>
+    <p><b>The console:</b> <code>ReadLine</code>, <code>ReadKey</code>, <code>KeyAvailable</code>, colours, <code>Clear</code>, the cursor position and the window size all work in the terminal.{#if !dotnet.canInput} <span class="online">Typed input needs the hosted site or the installed app; this page can't pause a program while it waits.</span>{/if}</p>
+    <p><b>Packages:</b> <code>dotnet add package Name</code> downloads a NuGet package (needs internet once) for every program; a <code>#:package Name@1.0.0</code> line at the top of a file does the same for that file. Packages built for .NET or .NET Standard work, unless they need native code, threads or a real operating system.</p>
+    <p><b>Not available in a browser:</b> starting threads that block (<code>Thread</code>, <code>Task.Wait</code>, <code>.Result</code>; use <code>await</code> instead), processes, sockets, and ASP.NET.</p>
   </section>
 
   <section>
     <h3>Your files</h3>
     <p>Your files are kept in this browser on this computer. To move work to another computer, right-click a file and choose <b>Download</b>, then upload it there.</p>
-    <p>To restore a backup ZIP, choose it below. Restoring replaces the current workspace and saved pycode browser data.</p>
+    <p>To restore a backup ZIP, choose it below. Restoring replaces the current workspace and saved csharpcode browser data.</p>
     <button class="restore" onclick={() => backupInput.click()} disabled={app.status !== 'ready' || app.busy || app.backupDownloading || app.backupRestoring}>
       {app.backupRestoring ? 'Restoring backup…' : 'Restore from backup…'}
     </button>
@@ -82,12 +73,12 @@
   </section>
 
   <section>
-    <h3>Use pycode offline</h3>
+    <h3>Use csharpcode offline</h3>
     {#if isSingleFile}
-      <p>You're using the single-file version: double-click <code>pycode.html</code> to open it without internet.</p>
+      <p>You're using the single-file version: double-click <code>csharpcode.html</code> to open it without internet. Programs that read typed input (<code>Console.ReadLine</code>, <code>ReadKey</code>) need the hosted site or the installed app.</p>
     {:else if hosted}
-      <p><b>Install it as an app:</b> in Chrome or Edge, click the install icon at the right of the address bar. pycode then opens from your desktop and works offline.</p>
-      <p><b>Or download one file:</b> <a href="./pycode.html" download>pycode.html</a> runs when you double-click it.</p>
+      <p><b>Install it as an app:</b> in Chrome or Edge, click the install icon at the right of the address bar. csharpcode then opens from your desktop and works offline.</p>
+      <p><b>Or download one file:</b> <a href="./csharpcode.html" download>csharpcode.html</a> runs when you double-click it (without typed console input).</p>
     {/if}
   </section>
 </div>
@@ -159,13 +150,6 @@
   code {
     font-family: var(--mono);
     font-size: 12px;
-  }
-  .pkgs {
-    margin: 0 0 8px;
-    padding-left: 18px;
-    font-size: 12.5px;
-    color: var(--text-dim);
-    line-height: 1.8;
   }
   .online {
     color: var(--text-faint);

@@ -2,7 +2,7 @@
 import puppeteer from 'puppeteer-core';
 import { readFileSync } from 'node:fs';
 const svg = readFileSync('public/icon.svg', 'utf8');
-const browser = await puppeteer.launch({ executablePath: process.env.CHROME ?? '/usr/bin/google-chrome', headless: true, args: ['--no-sandbox'] });
+const browser = await puppeteer.launch({ executablePath: process.env.CHROME ?? process.env.CHROME_PATH ?? '/usr/bin/google-chrome', headless: true, args: ['--no-sandbox'] });
 const page = await browser.newPage();
 for (const size of [192, 512]) {
   await page.setViewport({ width: size, height: size });

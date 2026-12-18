@@ -1,6 +1,6 @@
 // End-to-end tests for both builds, in real Chrome.
 //   node scripts/test.mjs            (Chrome from CHROME_PATH or /usr/bin/google-chrome)
-// 1. dist/pycode.html opened from disk (file://), the way students double-click it.
+// 1. dist/csharpcode.html opened from disk (file://), the way students double-click it.
 // 2. dist/ served over http, like GitHub Pages: service worker, isolation, offline.
 import puppeteer from 'puppeteer-core';
 import { createServer } from 'node:http';
@@ -8,9 +8,7 @@ import { readFileSync, existsSync, statSync, mkdirSync, readdirSync } from 'node
 import { resolve, join, extname } from 'node:path';
 
 mkdirSync('test-output', { recursive: true });
-const chrome = process.env.CHROME_PATH || '/usr/bin/google-chrome';
-const manifest = JSON.parse(readFileSync('vendor/packages/manifest.json', 'utf8'));
-const hasPandas = Object.values(manifest.files).some((n) => /^pandas-/.test(String(n))) || Object.keys(manifest.files).some((f) => /^pandas-/.test(f));
+const chrome = process.env.CHROME_PATH || (existsSync('/usr/bin/google-chrome') ? '/usr/bin/google-chrome' : '/opt/pw-browsers/chromium');
 const results = [];
 let failed = 0;
 function check(name, ok, detail = '') {
@@ -26,11 +24,21 @@ async function newPage(errors) {
   const p = await browser.newPage();
   await p.setViewport({ width: 1400, height: 900 });
   p.on('pageerror', (e) => errors.push(e.message));
-  p.on('console', (m) => m.type() === 'error' && !/favicon|manifest|ERR_FILE_NOT_FOUND|net::/.test(m.text()) && errors.push(m.text()));
+  // Roslyn's workspace logs a harmless PlatformNotSupportedException (it asks for the
+  // current process) to the console the first time IntelliSense runs: ignore that one.
+  let roslynNoise = false;
+  p.on('console', (m) => {
+    if (m.type() !== 'error') return;
+    const text = m.text();
+    if (/^Unhandled Exception:|Process is not supported|DefaultPersistentStorage/.test(text)) return void (roslynNoise = true);
+    if (!text.trim() || (roslynNoise && /^\s+at /.test(text))) return;
+    roslynNoise = false;
+    if (!/favicon|manifest|ERR_FILE_NOT_FOUND|net::/.test(text)) errors.push(text);
+  });
   return p;
 }
-const ready = (p) => p.waitForFunction(() => window.pycode?.app.status === 'ready' && window.pycode.terminal.shell, { timeout: 180000 });
-const termText = (p) => p.evaluate(() => window.pycode.terminal.shell.text());
+const ready = (p) => p.waitForFunction(() => window.csharpcode?.app.status === 'ready' && window.csharpcode.terminal.shell, { timeout: 180000 });
+const termText = (p) => p.evaluate(() => window.csharpcode.terminal.shell.text());
 async function waitTerm(p, re, timeout = 60000) {
   const t0 = Date.now();
   while (Date.now() - t0 < timeout) {
@@ -42,8 +50,8 @@ async function waitTerm(p, re, timeout = 60000) {
 }
 async function typeTerm(p, text) {
   await p.evaluate(() => {
-    window.pycode.app.panelOpen = true;
-    window.pycode.app.panel = 'terminal';
+    window.csharpcode.app.panelOpen = true;
+    window.csharpcode.app.panel = 'terminal';
   });
   await sleep(100);
   await p.focus('.xterm-helper-textarea');
@@ -57,17 +65,13 @@ console.log('\nSingle file (file://)');
   const errors = [];
   const p = await newPage(errors);
   const t0 = Date.now();
-  await p.goto('file://' + resolve('dist/pycode.html'));
+  await p.goto('file://' + resolve('dist/csharpcode.html'));
   await ready(p);
   check(`starts (${((Date.now() - t0) / 1000).toFixed(1)}s)`, true);
-  const stackSwitchingSupported = await p.evaluate(() => window.pycode.app.stackSwitchingSupported);
-  check('browser compatibility warning matches the startup probe',
-    (await p.$('.compat-banner') !== null) === !stackSwitchingSupported,
-    `startup probe returned ${stackSwitchingSupported}`);
-  await p.waitForFunction(() => window.pycode.app.tree['/workspace']?.some((f) => f.name === 'welcome.py'), { timeout: 20000 }).catch(() => {});
-  const top = await p.evaluate(() => (window.pycode.app.tree['/workspace'] ?? []).map((f) => f.name));
-  check('sample files are created', ['data', 'examples', 'notebooks', 'welcome.py'].every((n) => top.includes(n)), top);
-  check('opens on the welcome page, no tabs', await p.evaluate(() => !!document.querySelector('.welcome') && window.pycode.app.tabs.length === 0));
+  await p.waitForFunction(() => window.csharpcode.app.tree['/workspace']?.some((f) => f.name === 'welcome.cs'), { timeout: 20000 }).catch(() => {});
+  const top = await p.evaluate(() => (window.csharpcode.app.tree['/workspace'] ?? []).map((f) => f.name));
+  check('sample files are created', ['data', 'examples', 'welcome.cs'].every((n) => top.includes(n)), top);
+  check('opens on the welcome page, no tabs', await p.evaluate(() => !!document.querySelector('.welcome') && window.csharpcode.app.tabs.length === 0));
   check('a fresh workspace does not show a backup reminder', await p.$('.backup-banner') === null);
   const leavePrompt = await p.evaluate(() => {
     const event = new Event('beforeunload', { cancelable: true });
@@ -76,7 +80,7 @@ console.log('\nSingle file (file://)');
   });
   check('a fresh workspace does not trigger the browser leave-site warning', !leavePrompt);
 
-  await p.evaluate(() => window.pycode.app.writeFile('/workspace/backup-test.txt', 'original'));
+  await p.evaluate(() => window.csharpcode.app.writeFile('/workspace/backup-test.txt', 'original'));
   check('stored data changes show the backup reminder', await p.$('.backup-banner') !== null);
   const dirtyLeavePrompt = await p.evaluate(() => {
     const event = new Event('beforeunload', { cancelable: true });
@@ -84,11 +88,11 @@ console.log('\nSingle file (file://)');
     return event.defaultPrevented;
   });
   check('workspace edits still trigger the browser leave-site warning', dirtyLeavePrompt);
-  const backupPattern = /^pycode-backup-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z\.zip$/;
+  const backupPattern = /^csharpcode-backup-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z\.zip$/;
   const previousBackups = new Set(readdirSync('test-output'));
   const downloads = await p.createCDPSession();
   await downloads.send('Page.setDownloadBehavior', { behavior: 'allow', downloadPath: resolve('test-output') });
-  await p.evaluate(() => window.pycode.app.downloadAll());
+  await p.evaluate(() => window.csharpcode.app.downloadAll());
   await p.waitForFunction(() => !document.querySelector('.backup-banner'), { timeout: 30000 });
   let backupPath;
   for (let i = 0; i < 100; i++) {
@@ -98,59 +102,60 @@ console.log('\nSingle file (file://)');
   }
   check('Download all creates a timestamped ZIP and clears the reminder', !!backupPath && existsSync(backupPath) && statSync(backupPath).size > 0);
 
-  // Terminal: run a script that asks for input.
-  await typeTerm(p, 'python welcome.py');
-  let t = await waitTerm(p, /What is your name\?/);
-  check('input() prompt appears in the terminal', /What is your name\?/.test(t), t);
-  await p.keyboard.type('Ada');
-  await p.keyboard.press('Enter');
-  t = await waitTerm(p, /5 squared is 25/);
-  check('script output after input', /Hello, Ada!/.test(t) && /5 squared is 25/.test(t), t);
+  // Terminal. The single file can't pause for Console.ReadLine (no SharedArrayBuffer), and says so.
+  await typeTerm(p, 'dotnet run welcome.cs');
+  let t = await waitTerm(p, /hosted csharpcode site|What is your name\?[\s\S]*\$ $/);
+  check('console input explains it needs the hosted site', /hosted csharpcode site/.test(t), t.slice(-400));
 
   await typeTerm(p, 'ls');
-  t = await waitTerm(p, /welcome\.py[\s\S]*\$ $/);
-  check('ls', /notebooks/.test(t.split('$ ls').pop() ?? ''), t);
-  await typeTerm(p, 'echo hello from pycode > note.txt && cat note.txt');
-  t = await waitTerm(p, /cat note\.txt\s*\n.*hello from pycode/);
-  check('echo > file, &&, cat', /cat note\.txt\s*\nhello from pycode/.test(t), t);
-  await typeTerm(p, 'pip list');
-  t = await waitTerm(p, /packages\. "ready"/);
-  const listed = t.split('$ pip list').pop();
-  check('pip list shows bundled packages before they are imported', /micropip\s+\S+\s+ready/.test(listed) && (!hasPandas || /pandas\s+\S+\s+ready/.test(listed)), listed);
-  await typeTerm(p, 'pip list --all | grep -i sympy');
-  t = await waitTerm(p, /sympy\s+\S+\s+downloads when imported/i, 20000);
-  check('pip list --all includes downloadable packages', /sympy\s+\S+\s+downloads when imported/i.test(t), t.slice(-400));
-  await typeTerm(p, 'python -c "import sys; print(sys.version_info[:2])"');
-  t = await waitTerm(p, /\(3, \d+\)/);
-  check('python -c', /\(3, \d+\)/.test(t), t);
-  if (manifest.single.some((f) => /^atomicwrites-/.test(f))) {
-    await typeTerm(p, 'cd examples && pytest -q');
-    t = await waitTerm(p, /\d+ passed/, 120000);
-    check('pytest runs the example tests', /\d+ passed/.test(t), t.slice(-800));
-  } else {
-    console.log('  - pytest not fully bundled here; skipping the pytest test');
-    await typeTerm(p, 'cd examples');
-  }
-  await typeTerm(p, 'python -c "1/0"');
-  t = await waitTerm(p, /ZeroDivisionError/);
-  check('tracebacks show without pycode internals', /ZeroDivisionError/.test(t) && !/_pycode|pycode-kernel|pyodide/.test(t.split('1/0"').pop()), t.slice(-600));
-  await typeTerm(p, 'cd ..');
+  t = await waitTerm(p, /welcome\.cs[\s\S]*\$ $/);
+  check('ls', /examples/.test(t.split('$ ls').pop() ?? ''), t);
+  await typeTerm(p, 'echo hello from csharpcode > note.txt && cat note.txt');
+  t = await waitTerm(p, /cat note\.txt\s*\n.*hello from csharpcode/);
+  check('echo > file, &&, cat', /cat note\.txt\s*\nhello from csharpcode/.test(t), t);
+  await typeTerm(p, 'dotnet --version');
+  t = await waitTerm(p, /--version\s*\n10\.\d+/);
+  check('dotnet --version', /--version\s*\n10\.\d+/.test(t), t.slice(-300));
+  await typeTerm(p, 'dotnet run examples/revenue.cs');
+  t = await waitTerm(p, /Computers\s+#+/, 120000);
+  check('dotnet run reads data files and prints', /Computers\s+#+/.test(t), t.slice(-600));
+  await typeTerm(p, 'cd examples/shapes && dotnet run');
+  t = await waitTerm(p, /The biggest is/, 60000);
+  check('dotnet run builds a folder of .cs files', /The biggest is the square/.test(t), t.slice(-400));
+  await typeTerm(p, 'cd ../.. && dotnet test examples/stats');
+  t = await waitTerm(p, /Passed!|Failed!/, 60000);
+  check('dotnet test runs the xUnit-style example tests', /Passed!  - Failed: 0, Passed: 5/.test(t), t.slice(-800));
+  await p.evaluate(() => window.csharpcode.app.writeFile('/workspace/boom.cs', 'Console.WriteLine("before");\nint[] a = new int[2];\nConsole.WriteLine(a[5]);\n'));
+  await typeTerm(p, 'dotnet run boom.cs');
+  t = await waitTerm(p, /Unhandled exception[\s\S]*\$ $/);
+  check('exceptions show like dotnet run, with line numbers', /IndexOutOfRangeException/.test(t) && /boom\.cs:line 3/.test(t) && !/CSharpCode\./.test(t.split('boom.cs').pop()), t.slice(-600));
+  await p.evaluate(() => window.csharpcode.app.writeFile('/workspace/async.cs', 'var n = await Task.Run(() => 20);\nawait Task.Delay(50);\nConsole.WriteLine($"async {n + 22}");\n'));
+  await typeTerm(p, 'dotnet run async.cs');
+  t = await waitTerm(p, /\$ dotnet run async\.cs[\s\S]*\$\s*$/);
+  check('async top-level programs (await Task.Run, Task.Delay)', /^async 42$/m.test(t), t.slice(-400));
+  await p.evaluate(() => window.csharpcode.app.writeFile('/workspace/bad.cs', 'Console.WriteLine(nope)\n'));
+  await typeTerm(p, 'dotnet run bad.cs');
+  t = await waitTerm(p, /Build failed[\s\S]*\$ $/);
+  check('compile errors look like the dotnet CLI', /bad\.cs\(1,19\): error CS0103/.test(t), t.slice(-400));
 
-  // Script editor: open, IntelliSense, lint, Run button.
-  await p.evaluate(() => window.pycode.python.call('write', '/workspace/demo.py', 'import json\n\nimport os\nprint(undefined_name)\n'));
-  await p.evaluate(() => window.pycode.app.refreshAll());
-  await p.evaluate(() => window.pycode.app.open('/workspace/demo.py'));
+  // Script editor: open, diagnostics, IntelliSense, Run button.
+  await p.evaluate(() => window.csharpcode.dotnet.call('write', '/workspace/demo.cs', 'var list = new List<int>();\nConsole.WriteLine(undefinedName);\n'));
+  await p.evaluate(() => window.csharpcode.app.refreshAll());
+  await p.evaluate(() => window.csharpcode.app.open('/workspace/demo.cs'));
   await p.waitForSelector('.view:not(.hidden) .monaco-editor', { timeout: 30000 });
-  await sleep(2500);
-  const problems = await p.evaluate(() => JSON.parse(JSON.stringify(window.pycode.app.problems['/workspace/demo.py'] ?? [])));
-  check('Ruff finds problems (F401 unused import, F821 undefined name)', problems.some((x) => x.code === 'F821') && problems.some((x) => x.code === 'F401'), JSON.stringify(problems));
+  let problems = [];
+  for (let i = 0; i < 60 && !problems.some((x) => x.code === 'CS0103'); i++) {
+    await sleep(500);
+    problems = await p.evaluate(() => JSON.parse(JSON.stringify(window.csharpcode.app.problems['/workspace/demo.cs'] ?? [])));
+  }
+  check('Roslyn finds problems (CS0103 undefined name)', problems.some((x) => x.code === 'CS0103'), JSON.stringify(problems));
   await p.click('.view:not(.hidden) .monaco-editor .view-lines');
   await p.keyboard.down('Control');
   await p.keyboard.press('End');
   await p.keyboard.up('Control');
-  await p.keyboard.type('json.du', { delay: 30 });
+  await p.keyboard.type('list.Ad', { delay: 30 });
   let suggest = '';
-  for (let i = 0; i < 60 && !/dumps/.test(suggest); i++) {
+  for (let i = 0; i < 60 && !/AddRange/.test(suggest); i++) {
     await sleep(250);
     if (i === 20) {
       await p.keyboard.down('Control');
@@ -159,73 +164,16 @@ console.log('\nSingle file (file://)');
     }
     suggest = await p.evaluate(() => document.querySelector('.view:not(.hidden) .suggest-widget')?.textContent ?? '');
   }
-  check('IntelliSense suggests json.dumps', /dumps/.test(suggest), suggest);
+  check('IntelliSense suggests list.AddRange', /AddRange/.test(suggest), suggest);
   await p.keyboard.press('Escape');
-  await p.evaluate(() => window.pycode.python.call('write', '/workspace/demo.py', 'print("ran", 6 * 7)\n'));
-  await p.evaluate(() => (window.pycode.app.fileChanged = (window.pycode.app.fileChanged || 0) + 1));
+  await sleep(2000); // let the editor autosave what was typed, then replace the file
+  await p.evaluate(() => window.csharpcode.dotnet.call('write', '/workspace/demo.cs', 'Console.WriteLine($"ran {6 * 7}");\n'));
+  await p.evaluate(() => (window.csharpcode.app.fileChanged = (window.csharpcode.app.fileChanged || 0) + 1));
   await sleep(800);
   await p.click('.view:not(.hidden) .monaco-editor .view-lines');
   await p.keyboard.press('F5');
   t = await waitTerm(p, /ran 42/);
   check('F5 runs the file in the terminal', /ran 42/.test(t), t.slice(-400));
-
-  // Notebook: run all, inline input, variables.
-  const nb = {
-    nbformat: 4, nbformat_minor: 5, metadata: { kernelspec: { name: 'python3', display_name: 'Python 3' } },
-    cells: [
-      { cell_type: 'markdown', id: 'm1', metadata: {}, source: '# Test notebook' },
-      { cell_type: 'code', id: 'c1', metadata: {}, execution_count: null, outputs: [], source: 'x = 21\nx * 2' },
-      { cell_type: 'code', id: 'c2', metadata: {}, execution_count: null, outputs: [], source: 'name = input("Name? ")\nprint(name.upper())' },
-      { cell_type: 'code', id: 'c3', metadata: {}, execution_count: null, outputs: [], source: 'class T:\n    def _repr_html_(self):\n        return "<b class=rich>rich html</b>"\nT()' },
-    ],
-  };
-  await p.evaluate((s) => window.pycode.python.call('write', '/workspace/test.ipynb', s), JSON.stringify(nb));
-  await p.evaluate(() => window.pycode.app.refreshAll());
-  await p.evaluate(() => window.pycode.app.open('/workspace/test.ipynb'));
-  await p.waitForSelector('.view:not(.hidden) .monaco-editor', { timeout: 30000 });
-  await sleep(1000);
-  const rendered = await p.evaluate(() => document.querySelector('.view:not(.hidden) h1')?.textContent);
-  check('markdown cells render', rendered === 'Test notebook', rendered);
-  const runAll = await p.evaluateHandle(() => [...document.querySelectorAll('.view:not(.hidden) button')].find((b) => /Run all/.test(b.textContent)));
-  await runAll.click();
-  await p.waitForSelector('.view:not(.hidden) form.input input', { timeout: 60000 }).catch(() => {});
-  const inp = await p.$('.view:not(.hidden) form.input input');
-  check('input() shows a box under the cell', !!inp);
-  if (inp) {
-    await inp.type('bob');
-    await p.keyboard.press('Enter');
-  }
-  await p.waitForFunction(() => /rich html/.test(document.querySelector('.view:not(.hidden)')?.textContent ?? ''), { timeout: 60000 }).catch(() => {});
-  const nbText = await p.evaluate(() => document.querySelector('.view:not(.hidden)').innerText);
-  check('cell results: last expression shown', /\b42\b/.test(nbText), nbText.slice(0, 600));
-  check('cell results: printed output after input', /BOB/.test(nbText), nbText.slice(0, 600));
-  check('cell results: rich HTML output', await p.evaluate(() => !!document.querySelector('.view:not(.hidden) b.rich')));
-  const vars = await p.evaluate(() => window.pycode.python.call('variables', '/workspace/test.ipynb'));
-  check('variables panel data', vars.some((v) => v.name === 'x' && /21/.test(v.value)), JSON.stringify(vars));
-  await sleep(2000); // autosave
-  const saved = JSON.parse(await p.evaluate(() => window.pycode.python.call('read', '/workspace/test.ipynb')));
-  check('notebook saves outputs in .ipynb format', saved.cells[1].outputs?.some((o) => o.output_type === 'execute_result' && /42/.test([].concat(o.data['text/plain']).join(''))), JSON.stringify(saved.cells[1]).slice(0, 400));
-
-  // Completions inside a notebook know the notebook's variables.
-  const comp = await p.evaluate(() => window.pycode.python.call('complete', 'name.up', 1, 7, null, '/workspace/test.ipynb'));
-  check('notebook completions use live variables', comp.some((c) => c.label === 'upper'), JSON.stringify(comp.slice(0, 5)));
-
-  if (hasPandas) {
-    await p.evaluate(() => window.pycode.app.open('/workspace/notebooks/01_pandas_basics.ipynb'));
-    await sleep(1500);
-    const run = await p.evaluateHandle(() => [...document.querySelectorAll('.view:not(.hidden) button')].find((b) => /Run all/.test(b.textContent)));
-    await run.click();
-    await p.waitForFunction(() => window.pycode.app.busy === false && document.querySelectorAll('.view:not(.hidden) .outputs img').length > 0, { timeout: 240000 }).catch(() => {});
-    const r = await p.evaluate(() => ({
-      tables: document.querySelectorAll('.view:not(.hidden) .outputs table').length,
-      imgs: document.querySelectorAll('.view:not(.hidden) .outputs img').length,
-      errs: [...document.querySelectorAll('.view:not(.hidden) .outputs .error')].map((e) => e.textContent.slice(0, 300)),
-    }));
-    check('pandas notebook: tables, a chart and no errors', r.tables > 0 && r.imgs > 0 && r.errs.length === 0, JSON.stringify(r));
-    await p.screenshot({ path: 'test-output/pandas.png' });
-  } else {
-    console.log('  - pandas not bundled here; skipping the pandas notebook test');
-  }
 
   // Files survive a reload.
   await sleep(1500);
@@ -235,23 +183,23 @@ console.log('\nSingle file (file://)');
   });
   await p.reload();
   await ready(p);
-  const after = await p.evaluate(() => window.pycode.app.tree['/workspace'].map((f) => f.name));
-  check('files persist after reload', after.includes('demo.py') && after.includes('test.ipynb') && after.includes('note.txt'), after);
-  check('open tabs are restored', await p.evaluate(() => window.pycode.app.tabs.some((t) => t.path.endsWith('test.ipynb'))));
-  check('no page errors', errors.length === 0, errors.join('\n'));
+  const after = await p.evaluate(() => window.csharpcode.app.tree['/workspace'].map((f) => f.name));
+  check('files persist after reload', after.includes('demo.cs') && after.includes('note.txt'), after);
+  check('open tabs are restored', await p.evaluate(() => window.csharpcode.app.tabs.some((t) => t.path.endsWith('demo.cs'))));
+  check('no page errors', errors.length === 0, JSON.stringify(errors).slice(0, 1500));
 
-  await p.evaluate(() => window.pycode.app.writeFile('/workspace/backup-test.txt', 'modified'));
+  await p.evaluate(() => window.csharpcode.app.writeFile('/workspace/backup-test.txt', 'modified'));
   const backupBytes = Array.from(readFileSync(backupPath));
   const reload = p.waitForNavigation({ timeout: 30000 });
   const restoreResult = await p.evaluate(async (bytes) => {
     const confirmations = [];
     window.confirm = (message) => (confirmations.push(message), true);
-    await window.pycode.app.restoreBackup(new File([new Uint8Array(bytes)], 'backup.zip', { type: 'application/zip' }));
+    await window.csharpcode.app.restoreBackup(new File([new Uint8Array(bytes)], 'backup.zip', { type: 'application/zip' }));
     return confirmations;
   }, backupBytes);
   await reload;
   await ready(p);
-  const restoredContent = await p.evaluate(() => window.pycode.python.call('read', '/workspace/backup-test.txt'));
+  const restoredContent = await p.evaluate(() => window.csharpcode.dotnet.call('read', '/workspace/backup-test.txt'));
   check('restoring a backup warns before replacing a non-empty workspace', restoreResult.length === 1 && /replace all files/.test(restoreResult[0]));
   check('restoring a backup replaces workspace files and reloads', restoredContent === 'original');
   await p.close();
@@ -278,100 +226,65 @@ console.log('\nWeb build over http (like GitHub Pages)');
   await ready(p);
   check('service worker makes the page cross-origin isolated', await p.evaluate(() => crossOriginIsolated && !!navigator.serviceWorker.controller));
   check('web app manifest is linked', await p.evaluate(() => !!document.querySelector('link[rel=manifest]')));
-  await typeTerm(p, 'python -c "print(sum(range(10)))"');
-  let t = await waitTerm(p, /^45$/m);
-  check('runs Python over http', /^45$/m.test(t), t);
+  await typeTerm(p, 'dotnet run welcome.cs');
+  let t = await waitTerm(p, /What is your name\?/, 120000);
+  check('Console.ReadLine waits for typing', /What is your name\?/.test(t), t.slice(-400));
+  await p.keyboard.type('Ada');
+  await p.keyboard.press('Enter');
+  t = await waitTerm(p, /5 squared is 25/);
+  check('program output after input', /Hello, Ada!/.test(t) && /5 squared is 25/.test(t), t.slice(-400));
 
-  // Polars, DuckDB and pyarrow (bundled in the hosted app).
-  const hasPkg = (n) => Object.keys(manifest.files).some((f) => f.toLowerCase().startsWith(n + '-'));
-  if (hasPkg('polars') && hasPkg('duckdb') && hasPkg('pyarrow')) {
-    const code = [
-      'import polars as pl, duckdb, pyarrow as pa, pandas as pd',
-      'df = pl.read_csv("data/orders.csv")',
-      'print("polars", df.height, df.columns[0])',
-      'print("polars-groupby", df.group_by(df.columns[1]).len().height > 0)',
-      'con = duckdb.connect()',
-      'print("duckdb", con.sql("select count(*) from read_csv_auto(\'data/orders.csv\')").fetchone()[0] == df.height)',
-      'print("duckdb-on-polars", con.sql("select count(*) as n from df").pl()["n"][0] == df.height)',
-      'def t(name, f):',
-      '    try:',
-      '        r = f(); print("PQ", name, "OK", r)',
-      '    except BaseException as e:',
-      '        print("PQ", name, "FAIL", type(e).__name__, str(e).splitlines()[0][:150] if str(e) else "")',
-      't("pl-write-native", lambda: df.write_parquet("a.parquet"))',
-      't("pl-roundtrip", lambda: pl.read_parquet("a.parquet").equals(df))',
-      't("pl-write-pyarrow", lambda: df.write_parquet("b.parquet", use_pyarrow=True))',
-      't("pl-read", lambda: pl.read_parquet("b.parquet").height)',
-      't("pl-scan", lambda: pl.scan_parquet("b.parquet").select(pl.len()).collect().item())',
-      't("pl-sink", lambda: df.lazy().sink_parquet("c.parquet"))',
-      't("pd-read", lambda: len(pd.read_parquet("b.parquet")))',
-      't("pd-write", lambda: df.to_pandas().to_parquet("d.parquet"))',
-      't("duck-read", lambda: con.sql("select count(*) from \'b.parquet\'").fetchone()[0])',
-      't("duck-write", lambda: con.sql("copy (select * from df) to \'e.parquet\' (format parquet)"))',
-      't("pl-write-csv", lambda: df.write_csv("f.csv"))',
-      't("pl-lazy-csv", lambda: pl.scan_csv("data/orders.csv").select(pl.len()).collect().item())',
-      'lo = pl.scan_csv("data/orders.csv"); li = pl.scan_csv("data/order_items.csv")',
-      'q = lo.filter(pl.col("order_id") > 10).join(li, on="order_id").group_by("order_id").agg(pl.len().alias("n")).sort("n", descending=True)',
-      't("lazy-join-groupby", lambda: q.collect().height)',
-      't("lazy-explain", lambda: "FILTER" in q.explain() or "SELECTION" in q.explain() or len(q.explain()) > 0)',
-      't("lazy-streaming", lambda: q.collect(engine="streaming").height)',
-      't("lazy-sink-csv", lambda: lo.sink_csv("g.csv"))',
-      't("lazy-sink-ndjson", lambda: lo.sink_ndjson("g.ndjson"))',
-      't("lazy-scan-ndjson", lambda: pl.scan_ndjson("g.ndjson").select(pl.len()).collect().item())',
-      't("lazy-head-fetch", lambda: lo.head(5).collect().height)',
-      't("lazy-from-df", lambda: df.lazy().with_columns((pl.col("order_id") * 2).alias("x")).select(pl.col("x").sum()).collect().item())',
-      't("lazy-collect-all", lambda: [f.height for f in pl.collect_all([lo, li])])',
-      't("lazy-sql", lambda: pl.SQLContext(orders=lo).execute("select count(*) as n from orders", eager=True)["n"][0])',
-      't("lazy-schema", lambda: len(lo.collect_schema()))',
-      't("lazy-scan-parquet-filter", lambda: pl.scan_parquet("b.parquet").filter(pl.col("order_id") < 100).collect().height)',
-      't("lazy-profile", lambda: q.profile()[0].height)',
-      't("lazy-df-join", lambda: df.lazy().join(pl.read_csv("data/order_items.csv").lazy(), on="order_id").group_by("order_id").agg(pl.len()).collect().height)',
-      't("lazy-glob", lambda: pl.scan_csv("data/order*.csv").select(pl.len()).collect().item())',
-      't("lazy-sink-parquet-scan", lambda: (lo.sink_parquet("h.parquet"), pl.scan_parquet("h.parquet").collect().equals(lo.collect()))[1])',
-      't("lazy-streaming-flag", lambda: lo.select(pl.len()).collect(engine="streaming").item())',
-      't("ipc-roundtrip", lambda: (df.write_ipc("i.arrow"), pl.read_ipc("i.arrow").equals(df), pl.scan_ipc("i.arrow").collect().height)[1:])',
-      't("json-roundtrip", lambda: (df.write_json("j.json"), pl.read_json("j.json").height)[1])',
-      't("ndjson-roundtrip", lambda: (df.write_ndjson("k.ndjson"), pl.read_ndjson("k.ndjson").height)[1])',
-      'print("PQ done")',
-    ].join('\n');
-    await p.evaluate((c) => window.pycode.python.call('write', '/workspace/dfcheck.py', c), code);
-    const t0 = Date.now();
-    await typeTerm(p, 'python dfcheck.py');
-    let out = await waitTerm(p, /PQ done|Error/, 240000);
-    out = out.split('$ python dfcheck.py').pop();
-    check(`Polars reads CSV and groups (${((Date.now() - t0) / 1000).toFixed(1)}s incl. loading)`, /polars \d+ /.test(out) && /polars-groupby True/.test(out), out);
-    check('DuckDB queries CSV files and Polars DataFrames', /duckdb True/.test(out) && /duckdb-on-polars True/.test(out), out);
-    console.log(out.split('\n').filter((l) => l.startsWith('PQ')).map((l) => '      ' + l).join('\n'));
-    check('Polars Parquet: write_parquet, read_parquet, scan_parquet, sink_parquet', ['pl-write-native', 'pl-roundtrip', 'pl-write-pyarrow', 'pl-read', 'pl-scan', 'pl-sink'].every((n) => new RegExp(`PQ ${n} OK`).test(out)), out);
-    const lazyNames = ['lazy-df-join', 'lazy-glob', 'lazy-sink-parquet-scan', 'lazy-streaming-flag', 'ipc-roundtrip', 'json-roundtrip', 'ndjson-roundtrip', 'lazy-join-groupby', 'lazy-explain', 'lazy-streaming', 'lazy-sink-csv', 'lazy-sink-ndjson', 'lazy-scan-ndjson', 'lazy-head-fetch', 'lazy-from-df', 'lazy-collect-all', 'lazy-sql', 'lazy-schema', 'lazy-scan-parquet-filter', 'lazy-profile'];
-    const lazyFailed = lazyNames.filter((n) => !new RegExp(`PQ ${n} OK`).test(out));
-    check('Polars LazyFrames: scans, joins, streaming flag, sinks, IPC/JSON/NDJSON', !lazyFailed.length, 'failed: ' + lazyFailed.join(', '));
-    check('Parquet with pandas and DuckDB', ['pd-read', 'pd-write', 'duck-read', 'duck-write'].every((n) => new RegExp(`PQ ${n} OK`).test(out)), out);
-    // Without "parquet" in the code, pyarrow isn't preloaded: it must load on demand (JSPI).
-    await p.evaluate(() => window.pycode.python.call('write', '/workspace/lazy.py', 'import polars as pl\nfmt = "par" + "quet"\nr = getattr(pl, "read_" + fmt)("b." + fmt)\nprint("ondemand", r.height)\n'));
-    await typeTerm(p, 'python lazy.py');
-    const od = (await waitTerm(p, /\$ python lazy\.py[\s\S]*(ondemand \d+|Error)/, 120000)).split('$ python lazy.py').pop();
-    check('pyarrow loads on demand for Polars Parquet', /ondemand 650/.test(od), od.slice(-500));
-  } else {
-    console.log('  - Polars/DuckDB/pyarrow not bundled here; skipping their tests');
-  }
+  // Console.ReadKey, colours and the cursor: the arrow-key menu.
+  await typeTerm(p, 'dotnet run examples/menu.cs');
+  await waitTerm(p, /What would you like to eat/, 60000);
+  await sleep(500);
+  await p.keyboard.press('ArrowDown');
+  await sleep(300);
+  await p.keyboard.press('Enter');
+  t = await waitTerm(p, /Enjoy your[\s\S]*\$ $/, 30000);
+  check('Console.ReadKey reads arrow keys', /Enjoy your/.test(t), t.slice(-400));
 
-  // Ctrl+C interrupts a busy loop without restarting Python.
-  await p.evaluate(() => window.pycode.python.call('runCell', '/workspace/x.ipynb', 'kept = 7', 'cell:k'));
-  await typeTerm(p, 'python -c "while True: pass"');
-  await sleep(1500);
+  // Interactive C#.
+  await typeTerm(p, 'csharp');
+  await waitTerm(p, /C# interactive/);
+  for (const line of ['var x = 6 * 7;', 'x', 'int Sq(int n) => n * n;', 'Sq(9)', 'exit']) await typeTerm(p, line);
+  t = await waitTerm(p, /> exit[\s\S]*\$ $/);
+  const repl = t.split('$ csharp').pop();
+  check('interactive C# keeps variables and shows values', /> x\s*\n42/.test(repl) && /> Sq\(9\)\s*\n81/.test(repl), repl);
+
+  // Ctrl+C: a program that keeps printing stops; one that never yields restarts .NET.
+  await p.evaluate(() => window.csharpcode.app.writeFile('/workspace/loop.cs', 'for (long i = 0; ; i++) if (i % 100000 == 0) Console.WriteLine(i);\n'));
+  await typeTerm(p, 'dotnet run loop.cs');
+  await sleep(2000);
   await p.keyboard.down('Control');
   await p.keyboard.press('c');
   await p.keyboard.up('Control');
-  t = await waitTerm(p, /KeyboardInterrupt/, 20000);
-  check('Ctrl+C stops a running program', /KeyboardInterrupt/.test(t), t.slice(-400));
-  const kept = await p.evaluate(() => window.pycode.python.call('variables', '/workspace/x.ipynb'));
-  check('…and keeps Python running (no restart)', kept.some((v) => v.name === 'kept'), JSON.stringify(kept));
+  t = await waitTerm(p, /\^C[\s\S]*\$\s*$/, 30000);
+  check('Ctrl+C stops a program that keeps printing', /\^C[\s\S]*\$\s*$/.test(t), t.slice(-300));
+  await p.evaluate(() => window.csharpcode.app.writeFile('/workspace/spin.cs', 'long n = 0; while (true) n++;\n'));
+  await typeTerm(p, 'dotnet run spin.cs');
+  await sleep(2000);
+  await p.keyboard.down('Control');
+  await p.keyboard.press('c');
+  await p.keyboard.up('Control');
+  t = await waitTerm(p, /restarted[\s\S]*\$ $/, 60000);
+  check('Ctrl+C stops a busy loop by restarting .NET', /C# was restarted/.test(t), t.slice(-300));
+  await p.waitForFunction(() => window.csharpcode.app.status === 'ready', { timeout: 120000 }).catch(() => {});
+
+  // NuGet packages (needs the network).
+  await typeTerm(p, 'dotnet add package Humanizer.Core');
+  t = await waitTerm(p, /Added Humanizer|error/i, 120000);
+  if (/Added Humanizer/.test(t)) {
+    await p.evaluate(() => window.csharpcode.app.writeFile('/workspace/hum.cs', 'using Humanizer;\nConsole.WriteLine("some_title_here".Humanize());\nConsole.WriteLine(3.ToWords());\n'));
+    await typeTerm(p, 'dotnet run hum.cs');
+    t = await waitTerm(p, /\$ dotnet run hum\.cs[\s\S]*\$ $/, 60000);
+    check('NuGet packages work (Humanizer, with en-US culture data)', /some title here\s*\nthree/.test(t), t.slice(-600));
+  } else check('dotnet add package downloads from nuget.org', false, t.slice(-400));
 
   // Offline: wait for the precache, then reload with the network off.
   await p.evaluate(async () => {
     const keys = await caches.keys();
-    const c = await caches.open(keys.find((k) => k.startsWith('pycode-')));
+    const c = await caches.open(keys.find((k) => k.startsWith('csharpcode-')));
     for (let i = 0; i < 100 && (await c.keys()).length < 20; i++) await new Promise((r) => setTimeout(r, 300));
   });
   await p.setOfflineMode(true);
@@ -381,11 +294,11 @@ console.log('\nWeb build over http (like GitHub Pages)');
   });
   await p.reload();
   await ready(p).catch(() => {});
-  check('works offline after the first visit', await p.evaluate(() => window.pycode?.app.status === 'ready'));
+  check('works offline after the first visit', await p.evaluate(() => window.csharpcode?.app.status === 'ready'));
   await p.setOfflineMode(false);
-  const dl = await fetch(url + 'pycode.html', { method: 'HEAD' }).catch(() => null);
-  check('pycode.html download is published', dl?.ok === true);
-  check('no page errors', errors.length === 0, errors.join('\n'));
+  const dl = await fetch(url + 'csharpcode.html', { method: 'HEAD' }).catch(() => null);
+  check('csharpcode.html download is published', dl?.ok === true);
+  check('no page errors', errors.length === 0, JSON.stringify(errors).slice(0, 1500));
   await p.close();
   server.close();
 }

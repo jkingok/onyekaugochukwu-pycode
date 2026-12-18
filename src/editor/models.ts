@@ -1,6 +1,6 @@
 // One Monaco model per open file, shared by every view of that file.
 import { monaco, languageFor } from './setup';
-import { python } from '../python/client';
+import { dotnet } from '../dotnet/client';
 
 interface Entry {
   model: monaco.editor.ITextModel;
@@ -12,7 +12,7 @@ const models = new Map<string, Entry>();
 export async function openModel(path: string): Promise<Entry> {
   let e = models.get(path);
   if (e) return e;
-  const text: string = await python.call('read', path);
+  const text: string = await dotnet.call('read', path);
   const uri = monaco.Uri.file(path);
   const model = monaco.editor.getModel(uri) ?? monaco.editor.createModel(text, languageFor(path), uri);
   e = { model, savedVersion: model.getAlternativeVersionId() };
@@ -45,7 +45,7 @@ export async function reloadIfClean(path: string) {
   if (!e || e.model.getAlternativeVersionId() !== e.savedVersion) return;
   let text: string;
   try {
-    text = await python.call('read', path);
+    text = await dotnet.call('read', path);
   } catch {
     return;
   }
