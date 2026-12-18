@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { python } from '../python/client';
+  import { dotnet } from '../dotnet/client';
   import { app, relPath } from '../state.svelte';
   import CodeEditor from './CodeEditor.svelte';
 
@@ -45,12 +45,12 @@
   $effect(() => {
     app.fileChanged;
     if (kind === 'image') {
-      python.call('read', path, true).then((b: Uint8Array) => {
+      dotnet.call('read', path, true).then((b: Uint8Array) => {
         if (url) URL.revokeObjectURL(url);
         url = URL.createObjectURL(new Blob([b as BlobPart], { type: path.endsWith('.svg') ? 'image/svg+xml' : 'image/png' }));
       });
     } else if (!asText) {
-      python.call('read', path).then((t: string) => {
+      dotnet.call('read', path).then((t: string) => {
         const r = parseCsv(t, 1001);
         rows = r.rows;
         total = r.total;

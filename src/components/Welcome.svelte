@@ -2,35 +2,39 @@
   import Icon from './Icon.svelte';
   import { app, ROOT } from '../state.svelte';
 
-  const sample = `${ROOT}/notebooks/01_pandas_basics.ipynb`;
-  const hasSample = $derived(!!app.tree[`${ROOT}/notebooks`]?.some((f) => f.name === '01_pandas_basics.ipynb') || !!app.tree[ROOT]?.some((f) => f.name === 'notebooks'));
+  const sample = `${ROOT}/welcome.cs`;
+  const hasSample = $derived(!!app.tree[ROOT]?.some((f) => f.name === 'welcome.cs'));
+  const menu = `${ROOT}/examples/menu.cs`;
+  const hasMenu = $derived(!!app.tree[ROOT]?.some((f) => f.name === 'examples'));
 </script>
 
 <div class="welcome">
   <header>
-    <svg viewBox="0 0 64 64" width="56" height="56" aria-hidden="true"><path d="M31.5 9c-9 0-8.4 3.9-8.4 3.9v4.1h8.6v1.2H19.6S14 17.6 14 26.5s4.9 8.6 4.9 8.6h2.9V31s-.2-4.9 4.8-4.9h8.4s4.7.1 4.7-4.5v-7.7S40.4 9 31.5 9zm-4.7 2.7a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3z" fill="#4f9cf7" /><path d="M32.5 55c9 0 8.4-3.9 8.4-3.9V47h-8.6v-1.2h12.1S50 46.4 50 37.5s-4.9-8.6-4.9-8.6h-2.9V33s.2 4.9-4.8 4.9H29s-4.7-.1-4.7 4.5v7.7S23.6 55 32.5 55zm4.7-2.7a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3z" fill="#f5c542" /></svg>
+    <svg viewBox="0 0 64 64" width="56" height="56" aria-hidden="true"><path d="M32 4l24.2 14v28L32 60 7.8 46V18z" fill="#9b4dca" /><path d="M32 4l24.2 14L32 32 7.8 18z" fill="#b36ae0" /><path d="M32 32l24.2-14v28L32 60z" fill="#7d32ad" /><text x="31" y="41.5" text-anchor="middle" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-weight="700" font-size="22" fill="#fff">C#</text></svg>
     <div>
-      <h1>pycode</h1>
-      <p>Python for data science, in your browser. Notebooks, scripts and a terminal: nothing to install, and your files stay on this computer.</p>
+      <h1>csharpcode</h1>
+      <p>C# in your browser. Programs, a terminal and interactive C#, with the real C# compiler: nothing to install, and your files stay on this computer.</p>
     </div>
   </header>
 
   <div class="cards">
-    <button class="card" onclick={() => app.newFile(ROOT, 'untitled.py')}>
-      <span class="ci py"><Icon name="python" size={22} /></span>
-      <span class="ct">New Python file</span>
-      <span class="cd">Write a script, then press Run (F5). Output appears in the terminal.</span>
-    </button>
-    <button class="card" onclick={() => app.newFile(ROOT, 'untitled.ipynb')}>
-      <span class="ci nb"><Icon name="notebook" size={22} /></span>
-      <span class="ct">New notebook</span>
-      <span class="cd">Code and notes in cells, with tables and charts under each cell.</span>
+    <button class="card" onclick={() => app.newFile(ROOT, 'untitled.cs')}>
+      <span class="ci py"><Icon name="csharp" size={22} /></span>
+      <span class="ct">New C# file</span>
+      <span class="cd">Write a program, then press Run (F5). Output appears in the terminal.</span>
     </button>
     {#if hasSample}
       <button class="card" onclick={() => app.open(sample)}>
-        <span class="ci data"><Icon name="chart" size={22} /></span>
-        <span class="ct">Open the pandas notebook</span>
-        <span class="cd">Explore the Naija Mart store data with pandas and matplotlib.</span>
+        <span class="ci nb"><Icon name="play" size={22} /></span>
+        <span class="ct">Open the welcome program</span>
+        <span class="cd">A first program that asks for your name with Console.ReadLine.</span>
+      </button>
+    {/if}
+    {#if hasMenu}
+      <button class="card" onclick={() => app.open(menu)}>
+        <span class="ci data"><Icon name="terminal" size={22} /></span>
+        <span class="ct">Open the arrow-key menu</span>
+        <span class="cd">Console.ReadKey, colours and the cursor in the terminal.</span>
       </button>
     {/if}
   </div>
@@ -38,10 +42,11 @@
   <section class="tips">
     <h2>Good to know</h2>
     <ul>
-      <li><kbd>F5</kbd> runs the current script · <kbd>Shift</kbd>+<kbd>Enter</kbd> runs a notebook cell · <kbd>Ctrl</kbd>+<kbd>`</kbd> shows the terminal</li>
+      <li><kbd>F5</kbd> runs the current file · <kbd>Ctrl</kbd>+<kbd>`</kbd> shows the terminal · <kbd>Ctrl</kbd>+<kbd>C</kbd> in the terminal stops a program</li>
       <li>Suggestions appear as you type. Hover over a name for its help, or press <kbd>Ctrl</kbd>+<kbd>Space</kbd>.</li>
-      <li>In the terminal: <code>python file.py</code>, <code>pip install name</code>, <code>pytest</code>, <code>ls</code>, <code>cd</code>… Type <code>help</code> for the list.</li>
-      <li>pandas, Polars, DuckDB, NumPy, matplotlib, seaborn, SciPy, scikit-learn and statsmodels are ready to <code>import</code>.</li>
+      <li>Errors and warnings are underlined as you type, straight from the C# compiler.</li>
+      <li>In the terminal: <code>dotnet run file.cs</code>, <code>dotnet test</code>, <code>dotnet add package name</code>, <code>csharp</code>, <code>ls</code>, <code>cd</code>… Type <code>help</code> for the list.</li>
+      <li>Files in the same folder without top-level statements (classes, records) are compiled with the file you run.</li>
     </ul>
   </section>
 </div>

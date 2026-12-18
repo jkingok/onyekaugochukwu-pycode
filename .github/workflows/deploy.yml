@@ -24,18 +24,11 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - name: Download the Python packages that ship with pycode
-        run: npm run fetch-packages
-      - name: Make sure the data-science packages were downloaded
-        run: |
-          node -e "
-            const m = require('./vendor/packages/manifest.json');
-            const need = ['numpy', 'pandas', 'matplotlib', 'scipy', 'scikit_learn', 'statsmodels', 'pytest', 'atomicwrites'];
-            const have = Object.keys(m.files).map((f) => f.toLowerCase());
-            const missing = need.filter((n) => !have.some((f) => f.startsWith(n + '-')));
-            if (missing.length) { console.error('Missing packages:', missing.join(', ')); process.exit(1); }
-            console.log('All packages present');
-          "
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Build the C# engine (Roslyn on .NET for WebAssembly)
+        run: npm run build-dotnet
       - run: npm run check
       - run: npm run build
       - name: Run end-to-end tests in Chrome (hosted and single-file builds)
@@ -55,8 +48,8 @@ jobs:
       - name: Keep the single-file version as a downloadable artifact
         uses: actions/upload-artifact@v4
         with:
-          name: pycode-single-file
-          path: dist/pycode.html
+          name: csharpcode-single-file
+          path: dist/csharpcode.html
 
   deploy:
     needs: build

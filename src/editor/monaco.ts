@@ -1,6 +1,6 @@
 // Generated from monaco-editor's editor.main.js: every editor feature
 // (find, folding, suggestions, hovers, parameter hints, multi-cursor…)
-// without the TypeScript/CSS/HTML language services pycode doesn't need.
+// without the TypeScript/CSS/HTML language services csharpcode doesn't need.
 import 'monaco-editor/editor/contrib/anchorSelect/browser/anchorSelect.js';
 import 'monaco-editor/editor/contrib/bracketMatching/browser/bracketMatching.js';
 import 'monaco-editor/editor/contrib/caretOperations/browser/transpose.js';
@@ -76,7 +76,8 @@ import 'monaco-editor/editor/contrib/structuralDiff/common/structuralDiff.contri
 import 'monaco-editor/editor/contrib/suggest/browser/suggestController.js';
 import 'monaco-editor/editor/common/standaloneStrings.js';
 import '../../node_modules/monaco-editor/esm/vs/base/browser/ui/codicons/codicon/codicon-modifiers.css';
-import 'monaco-editor/languages/definitions/python/register.js';
+import 'monaco-editor/languages/definitions/csharp/register.js';
+import 'monaco-editor/languages/definitions/xml/register.js';
 import 'monaco-editor/languages/definitions/markdown/register.js';
 import 'monaco-editor/languages/definitions/ini/register.js';
 export * from 'monaco-editor/editor/editor.api.js';

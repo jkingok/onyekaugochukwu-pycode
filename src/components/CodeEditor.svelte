@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount, onDestroy } from 'svelte';
-  import { monaco, lint, formatPython } from '../editor/setup';
+  import { monaco, lint, formatCSharp } from '../editor/setup';
   import { openModel, getEntry, reloadIfClean, revealers } from '../editor/models';
   import { app, relPath } from '../state.svelte';
   import { terminal } from '../terminal/instance';
@@ -13,15 +13,15 @@
   let saveTimer: ReturnType<typeof setTimeout> | undefined;
   let lintTimer: ReturnType<typeof setTimeout> | undefined;
   let loadError = $state('');
-  const isPython = $derived(/\.pyw?$/i.test(path));
+  const isCSharp = $derived(/\.cs$/i.test(path));
 
   async function save() {
     const e = getEntry(path);
     if (!e) return;
     clearTimeout(saveTimer);
-    if (app.settings.formatOnSave && isPython) {
+    if (app.settings.formatOnSave && isCSharp) {
       try {
-        const formatted = await formatPython(e.model.getValue());
+        const formatted = await formatCSharp(path, e.model.getValue());
         if (formatted !== e.model.getValue()) e.model.pushEditOperations([], [{ range: e.model.getFullModelRange(), text: formatted }], () => null);
       } catch {
         /* syntax error: save as is */
@@ -40,7 +40,7 @@
     const shell = terminal.shell;
     if (!shell) return;
     const target = path.startsWith(shell.cwd + '/') ? path.slice(shell.cwd.length + 1) : path;
-    await shell.run(`python ${/\s/.test(target) ? `"${target}"` : target}`);
+    await shell.run(`dotnet run ${/\s/.test(target) ? `"${target}"` : target}`);
   }
 
   async function runLint() {
@@ -58,7 +58,7 @@
     }
     editor = monaco.editor.create(host, {
       model: entry.model,
-      theme: app.settings.theme === 'dark' ? 'pycode-dark' : 'pycode-light',
+      theme: app.settings.theme === 'dark' ? 'csharpcode-dark' : 'csharpcode-light',
       fontSize: app.settings.fontSize,
       fontFamily: "'Cascadia Code', 'JetBrains Mono', Consolas, 'SF Mono', Menlo, monospace",
       fontLigatures: true,
@@ -80,7 +80,7 @@
       'semanticHighlighting.enabled': false,
     } as monaco.editor.IStandaloneEditorConstructionOptions);
     editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => save());
-    editor.addCommand(monaco.KeyCode.F5, () => (isPython ? run() : undefined));
+    editor.addCommand(monaco.KeyCode.F5, () => (isCSharp ? run() : undefined));
     editor.onDidChangeModelContent(() => {
       const e = getEntry(path)!;
       app.setDirty(path, e.model.getAlternativeVersionId() !== e.savedVersion);
@@ -113,7 +113,7 @@
 
   $effect(() => {
     editor?.updateOptions({ fontSize: app.settings.fontSize });
-    monaco.editor.setTheme(app.settings.theme === 'dark' ? 'pycode-dark' : 'pycode-light');
+    monaco.editor.setTheme(app.settings.theme === 'dark' ? 'csharpcode-dark' : 'csharpcode-light');
   });
 
   // Files changed by a script run: refresh this editor if it has no unsaved edits.
@@ -127,8 +127,8 @@
   <div class="bar">
     <span class="crumbs">{relPath(path).split('/').join(' › ')}</span>
     <span class="grow"></span>
-    {#if isPython}
-      <button class="btn ghost small" onclick={() => editor?.getAction('editor.action.formatDocument')?.run()} title="Format with Ruff (Shift+Alt+F)"><Icon name="format" size={13} /> Format</button>
+    {#if isCSharp}
+      <button class="btn ghost small" onclick={() => editor?.getAction('editor.action.formatDocument')?.run()} title="Format the file (Shift+Alt+F)"><Icon name="format" size={13} /> Format</button>
       <button class="btn primary small" onclick={run} disabled={app.status !== 'ready'} title="Save and run in the terminal (F5)"><Icon name="play" size={12} /> Run</button>
     {/if}
   </div>

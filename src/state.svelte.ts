@@ -1,10 +1,10 @@
-import { python, type FileEntry, type PyEvent } from './python/client';
+import { dotnet, type FileEntry, type EngineEvent } from './dotnet/client';
 import { editorState, type Problem } from './editor/setup';
 import { sampleFiles } from './sample/sample';
 
 export const ROOT = '/workspace';
 
-export type TabKind = 'code' | 'notebook' | 'image' | 'csv';
+export type TabKind = 'code' | 'image' | 'csv';
 
 export interface Tab {
   path: string;
@@ -34,7 +34,7 @@ export interface Prompt {
 
 function load<T>(key: string, fallback: T): T {
   try {
-    const v = localStorage.getItem('pycode:' + key);
+    const v = localStorage.getItem('csharpcode:' + key);
     if (!v) return fallback;
     const parsed = JSON.parse(v);
     return Array.isArray(fallback) ? parsed : { ...fallback, ...parsed };
@@ -44,13 +44,12 @@ function load<T>(key: string, fallback: T): T {
 }
 function save(key: string, v: unknown) {
   try {
-    localStorage.setItem('pycode:' + key, JSON.stringify(v));
+    localStorage.setItem('csharpcode:' + key, JSON.stringify(v));
     if (key !== 'backup') app.markBackupChanged();
   } catch {}
 }
 
 export function kindOf(path: string): TabKind {
-  if (/\.ipynb$/i.test(path)) return 'notebook';
   if (/\.(png|jpe?g|gif|svg|webp)$/i.test(path)) return 'image';
   if (/\.csv$/i.test(path)) return 'csv';
   return 'code';
@@ -62,9 +61,9 @@ export const relPath = (p: string) => (p === ROOT ? '~' : p.startsWith(ROOT + '/
 
 class AppState {
   status = $state<'starting' | 'ready' | 'error'>('starting');
-  statusText = $state('Starting Python…');
-  pythonVersion = $state('');
-  stackSwitchingSupported = $state<boolean | null>(null);
+  statusText = $state('Starting C#…');
+  dotnetVersion = $state('');
+  csharpVersion = $state('');
   busy = $state(false);
   busyTarget = $state('');
   tree = $state<Record<string, FileEntry[]>>({});
@@ -74,15 +73,12 @@ class AppState {
   sideOpen = $state(true);
   side = $state<'explorer' | 'help'>('explorer');
   panelOpen = $state(true);
-  panel = $state<'terminal' | 'plots' | 'variables' | 'problems'>('terminal');
+  panel = $state<'terminal' | 'problems'>('terminal');
   settings = $state<Settings>(load('settings', { theme: 'dark', fontSize: 14, autoSave: true, formatOnSave: false }));
   problems = $state<Record<string, Problem[]>>({});
   toasts = $state<Toast[]>([]);
   prompt = $state<Prompt | null>(null);
   cursor = $state({ line: 1, column: 1 });
-  /** Last notebook that was active, for the Variables panel. */
-  notebook = $state<string | null>(null);
-  variablesVersion = $state(0);
   backup = $state(load<BackupStatus>('backup', { changedAt: null, changeCount: 0 }));
   backupDownloading = $state(false);
   backupRestoring = $state(false);
@@ -94,31 +90,33 @@ class AppState {
   }
 
   async start() {
-    python.on((e) => this.onEvent(e));
+    dotnet.on((e) => this.onEvent(e));
     try {
-      const info = await python.ready;
-      this.pythonVersion = info.python;
-      this.stackSwitchingSupported = info.stackSwitching;
+      const info = await dotnet.ready;
+      this.dotnetVersion = info.dotnet;
+      this.csharpVersion = info.csharp;
       this.status = 'ready';
       this.statusText = 'Ready';
+      // Get IntelliSense going in the background, so the first suggestions are quick.
+      setTimeout(() => dotnet.call('warm').catch(() => {}), 500);
     } catch (e: any) {
       this.status = 'error';
-      this.statusText = `Python failed to start: ${e?.message ?? e}`;
+      this.statusText = `C# failed to start: ${e?.message ?? e}`;
       return;
     }
     const top = await this.refresh(ROOT);
-    if (!top.length && !localStorage.getItem('pycode:seeded')) {
-      for (const [rel, content] of Object.entries(sampleFiles())) await python.call('write', `${ROOT}/${rel}`, content);
-      localStorage.setItem('pycode:seeded', '1');
+    if (!top.length && !localStorage.getItem('csharpcode:seeded')) {
+      for (const [rel, content] of Object.entries(sampleFiles())) await dotnet.call('write', `${ROOT}/${rel}`, content);
+      localStorage.setItem('csharpcode:seeded', '1');
       await this.refresh(ROOT);
     }
     const ws = load<{ tabs: string[]; active: string | null }>('workspace', { tabs: [], active: null });
-    for (const p of ws.tabs) if (await python.call('exists', p)) this.tabs.push({ path: p, kind: kindOf(p), dirty: false });
+    for (const p of ws.tabs) if (await dotnet.call('exists', p)) this.tabs.push({ path: p, kind: kindOf(p), dirty: false });
     this.active = this.tabs.some((t) => t.path === ws.active) ? ws.active : (this.tabs[0]?.path ?? null);
     for (const t of this.tabs) this.expandTo(t.path);
   }
 
-  private onEvent(e: PyEvent) {
+  private onEvent(e: EngineEvent) {
     if (e.event === 'busy') {
       this.busy = e.data.busy;
       this.busyTarget = e.data.busy ? e.data.target : '';
@@ -127,7 +125,6 @@ class AppState {
       if (!e.data.busy) {
         // Code may have created or changed files.
         this.refreshAll();
-        this.variablesVersion++;
         if (e.data.target !== '*') this.markBackupChanged();
       }
     } else if (e.event === 'status') {
@@ -139,31 +136,31 @@ class AppState {
     if (this.busy || this.backupDownloading || this.backupRestoring) return;
     this.backupRestoring = true;
     try {
-      const entries: FileEntry[] = await python.call('list', ROOT);
-      if (entries.length && !window.confirm('Restoring this backup will replace all files in your current workspace and all saved pycode browser data. This cannot be undone. Continue?')) return;
+      const entries: FileEntry[] = await dotnet.call('list', ROOT);
+      if (entries.length && !window.confirm('Restoring this backup will replace all files in your current workspace and all saved csharpcode browser data. This cannot be undone. Continue?')) return;
 
-      const stateText: string = await python.call('restoreZip', new Uint8Array(await file.arrayBuffer()));
+      const stateText: string = await dotnet.call('restoreZip', new Uint8Array(await file.arrayBuffer()));
       const state: unknown = JSON.parse(stateText);
       if (!Array.isArray(state) || state.some((entry) =>
         !Array.isArray(entry) ||
         entry.length !== 2 ||
         typeof entry[0] !== 'string' ||
-        !entry[0].startsWith('pycode:') ||
-        entry[0] === 'pycode:backup' ||
+        !entry[0].startsWith('csharpcode:') ||
+        entry[0] === 'csharpcode:backup' ||
         (entry[1] !== null && typeof entry[1] !== 'string'),
       )) {
-        throw new Error('The backup contains invalid pycode browser data.');
+        throw new Error('The backup contains invalid csharpcode browser data.');
       }
 
       for (const key of Object.keys(localStorage)) {
-        if (key.startsWith('pycode:')) localStorage.removeItem(key);
+        if (key.startsWith('csharpcode:')) localStorage.removeItem(key);
       }
       for (const [key, value] of state as [string, string | null][]) {
         if (value !== null) localStorage.setItem(key, value);
       }
       this.backup = { changedAt: null, changeCount: 0 };
       this.persistBackup();
-      this.toast('success', 'Backup restored. Reloading pycode…');
+      this.toast('success', 'Backup restored. Reloading csharpcode…');
       window.setTimeout(() => window.location.reload(), 800);
     } catch (e: any) {
       this.toast('error', `Backup restore failed: ${e?.message ?? e}`);
@@ -176,7 +173,7 @@ class AppState {
 
   async refresh(dir: string): Promise<FileEntry[]> {
     try {
-      const list: FileEntry[] = await python.call('list', dir);
+      const list: FileEntry[] = await dotnet.call('list', dir);
       list.sort((a, b) => (a.dir === b.dir ? a.name.localeCompare(b.name) : a.dir ? -1 : 1));
       this.tree[dir] = list;
       return list;
@@ -211,7 +208,6 @@ class AppState {
   open(path: string) {
     if (!this.tabs.some((t) => t.path === path)) this.tabs.push({ path, kind: kindOf(path), dirty: false });
     this.active = path;
-    if (kindOf(path) === 'notebook') this.notebook = path;
     this.expandTo(path);
     this.persistTabs();
   }
@@ -236,7 +232,7 @@ class AppState {
   }
 
   async writeFile(path: string, content: string | Uint8Array) {
-    await python.call('write', path, content);
+    await dotnet.call('write', path, content);
     this.markBackupChanged();
     this.setDirty(path, false);
     await this.refresh(dirName(path));
@@ -246,12 +242,12 @@ class AppState {
     return new Promise((resolve) => (this.prompt = { title, value, ok, resolve }));
   }
 
-  async newFile(dir = ROOT, suggested = 'untitled.py') {
+  async newFile(dir = ROOT, suggested = 'untitled.cs') {
     const name = await this.ask(`New file in ${relPath(dir)}`, suggested, 'Create');
     if (!name) return;
     const path = `${dir}/${name.replace(/^\/+/, '')}`;
-    if (await python.call('exists', path)) return this.toast('error', `${name} already exists.`);
-    const content = /\.ipynb$/i.test(name) ? EMPTY_NOTEBOOK : '';
+    if (await dotnet.call('exists', path)) return this.toast('error', `${name} already exists.`);
+    const content = /\.cs$/i.test(name) ? NEW_PROGRAM : '';
     await this.writeFile(path, content);
     this.expanded[dir] = true;
     this.open(path);
@@ -260,7 +256,7 @@ class AppState {
   async newFolder(dir = ROOT) {
     const name = await this.ask(`New folder in ${relPath(dir)}`, 'new_folder', 'Create');
     if (!name) return;
-    await python.call('mkdir', `${dir}/${name}`);
+    await dotnet.call('mkdir', `${dir}/${name}`);
     this.markBackupChanged();
     this.expanded[dir] = true;
     await this.refresh(dir);
@@ -270,8 +266,8 @@ class AppState {
     const name = await this.ask(`Rename ${baseName(path)}`, baseName(path), 'Rename');
     if (!name || name === baseName(path)) return;
     const to = `${dirName(path)}/${name}`;
-    if (await python.call('exists', to)) return this.toast('error', `${name} already exists.`);
-    await python.call('rename', path, to);
+    if (await dotnet.call('exists', to)) return this.toast('error', `${name} already exists.`);
+    await dotnet.call('rename', path, to);
     this.markBackupChanged();
     for (const t of this.tabs) {
       if (t.path === path || t.path.startsWith(path + '/')) {
@@ -292,14 +288,14 @@ class AppState {
       t.dirty = false;
       this.close(t.path);
     }
-    await python.call('remove', path);
+    await dotnet.call('remove', path);
     this.markBackupChanged();
     await this.refresh(dirName(path));
   }
 
   async upload(files: File[], dir = ROOT) {
     for (const f of files) {
-      await python.call('write', `${dir}/${f.name}`, new Uint8Array(await f.arrayBuffer()));
+      await dotnet.call('write', `${dir}/${f.name}`, new Uint8Array(await f.arrayBuffer()));
     }
     if (files.length) this.markBackupChanged();
     this.expanded[dir] = true;
@@ -308,7 +304,7 @@ class AppState {
   }
 
   async download(path: string) {
-    const bytes: Uint8Array = await python.call('read', path, true);
+    const bytes: Uint8Array = await dotnet.call('read', path, true);
     const url = URL.createObjectURL(new Blob([bytes as BlobPart]));
     const a = document.createElement('a');
     a.href = url;
@@ -323,18 +319,18 @@ class AppState {
     const changeCount = this.backup.changeCount;
     try {
       const state = Object.keys(localStorage)
-        .filter((key) => key.startsWith('pycode:') && key !== 'pycode:backup')
+        .filter((key) => key.startsWith('csharpcode:') && key !== 'csharpcode:backup')
         .sort()
         .map((key) => [key, localStorage.getItem(key)]);
-      const bytes: Uint8Array = await python.call('exportZip', JSON.stringify(state));
+      const bytes: Uint8Array = await dotnet.call('exportZip', JSON.stringify(state));
       const url = URL.createObjectURL(new Blob([bytes as BlobPart], { type: 'application/zip' }));
       const a = document.createElement('a');
       a.href = url;
-      a.download = `pycode-backup-${new Date().toISOString().replace(/[:.]/g, '-')}.zip`;
+      a.download = `csharpcode-backup-${new Date().toISOString().replace(/[:.]/g, '-')}.zip`;
       a.click();
       setTimeout(() => URL.revokeObjectURL(url), 10_000);
       this.clearBackup(changeCount);
-      this.toast('success', 'Downloaded a backup of your project files and pycode browser data.');
+      this.toast('success', 'Downloaded a backup of your project files and csharpcode browser data.');
     } catch (e: any) {
       this.toast('error', `Backup download failed: ${e?.message ?? e}`);
     } finally {
@@ -369,7 +365,7 @@ class AppState {
 
   private persistBackup() {
     try {
-      localStorage.setItem('pycode:backup', JSON.stringify(this.backup));
+      localStorage.setItem('csharpcode:backup', JSON.stringify(this.backup));
     } catch {}
   }
 
@@ -398,15 +394,9 @@ interface BackupStatus {
 export const closeListeners = new Set<(path: string) => void>();
 export const renameListeners = new Set<(from: string, to: string) => void>();
 
-export const EMPTY_NOTEBOOK = JSON.stringify(
-  {
-    cells: [{ cell_type: 'code', id: 'cell1', metadata: {}, source: [], execution_count: null, outputs: [] }],
-    metadata: { kernelspec: { name: 'python3', display_name: 'Python 3 (pycode)', language: 'python' }, language_info: { name: 'python' } },
-    nbformat: 4,
-    nbformat_minor: 5,
-  },
-  null,
-  1,
-);
+export const NEW_PROGRAM = `// A new C# program. Press F5 (or Run) to run it.
+
+Console.WriteLine("Hello, World!");
+`;
 
 export const app = new AppState();

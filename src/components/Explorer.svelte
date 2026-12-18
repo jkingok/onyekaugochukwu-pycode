@@ -1,7 +1,7 @@
 <script lang="ts">
   import Icon from './Icon.svelte';
   import { app, ROOT, dirName } from '../state.svelte';
-  import type { FileEntry } from '../python/client';
+  import type { FileEntry } from '../dotnet/client';
 
   let menu = $state<{ path: string; dir: boolean; x: number; y: number } | null>(null);
   let dragOver = $state<string | null>(null);
@@ -9,8 +9,7 @@
   let uploadDir = ROOT;
 
   function iconFor(name: string) {
-    if (/\.ipynb$/i.test(name)) return 'notebook';
-    if (/\.pyw?$/i.test(name)) return 'python';
+    if (/\.cs$/i.test(name)) return 'csharp';
     if (/\.(png|jpe?g|gif|svg|webp)$/i.test(name)) return 'image';
     if (/\.(csv|tsv|xlsx?)$/i.test(name)) return 'table';
     return 'file';
@@ -81,8 +80,7 @@
   <div class="head">
     <h2>Explorer</h2>
     <div class="actions">
-      <button title="New Python file" onclick={() => app.newFile(ROOT, 'untitled.py')}><Icon name="file" size={15} /></button>
-      <button title="New notebook" onclick={() => app.newFile(ROOT, 'untitled.ipynb')}><Icon name="notebook" size={15} /></button>
+      <button title="New C# file" onclick={() => app.newFile(ROOT, 'untitled.cs')}><Icon name="file" size={15} /></button>
       <button title="New folder" onclick={() => app.newFolder(ROOT)}><Icon name="newfolder" size={15} /></button>
       <button title="Upload files" onclick={() => upload(ROOT)}><Icon name="upload" size={15} /></button>
       <button title="Refresh" onclick={() => app.refreshAll()}><Icon name="refresh" size={14} /></button>
@@ -102,7 +100,7 @@
     tabindex="-1"
   >
     {#if app.status === 'starting' && !app.tree[ROOT]}
-      <p class="info">Starting Python…</p>
+      <p class="info">Starting C#…</p>
     {:else if app.status === 'error'}
       <p class="info err">{app.statusText}</p>
     {:else}
@@ -125,8 +123,7 @@
   {@const m = menu}
   {@const dir = m.dir ? m.path : dirName(m.path)}
   <div class="menu" style="left:{m.x}px; top:{m.y}px" role="menu">
-    <button role="menuitem" onclick={() => act(() => app.newFile(dir, 'untitled.py'))}><Icon name="python" size={14} /> New Python file</button>
-    <button role="menuitem" onclick={() => act(() => app.newFile(dir, 'untitled.ipynb'))}><Icon name="notebook" size={14} /> New notebook</button>
+    <button role="menuitem" onclick={() => act(() => app.newFile(dir, 'untitled.cs'))}><Icon name="csharp" size={14} /> New C# file</button>
     <button role="menuitem" onclick={() => act(() => app.newFile(dir, 'notes.txt'))}><Icon name="file" size={14} /> New file…</button>
     <button role="menuitem" onclick={() => act(() => app.newFolder(dir))}><Icon name="newfolder" size={14} /> New folder</button>
     <button role="menuitem" onclick={() => act(() => upload(dir))}><Icon name="upload" size={14} /> Upload files here…</button>
@@ -226,11 +223,8 @@
     display: inline-flex;
     color: var(--text-dim);
   }
-  .ficon.python {
-    color: #f5c542;
-  }
-  .ficon.notebook {
-    color: #f0883e;
+  .ficon.csharp {
+    color: #b36ae0;
   }
   .ficon.table {
     color: #3fb27f;

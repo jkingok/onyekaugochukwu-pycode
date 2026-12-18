@@ -1,8 +1,9 @@
-// pycode's terminal: a small shell implemented in TypeScript. Python runs in
+// csharpcode's terminal: a small shell implemented in TypeScript. C# runs in
 // the browser, so there's no real operating-system shell; this one provides
-// the commands a Python course needs, working on the files in /workspace.
+// the commands a C# course needs (dotnet run, build, test, add package…),
+// working on the files in /workspace.
 import type { Terminal } from '@xterm/xterm';
-import { python } from '../python/client';
+import { dotnet } from '../dotnet/client';
 import { app, ROOT, dirName } from '../state.svelte';
 
 const C = {
@@ -13,15 +14,16 @@ const C = {
   green: '\x1b[32m',
   yellow: '\x1b[33m',
   blue: '\x1b[34m',
+  magenta: '\x1b[35m',
   cyan: '\x1b[36m',
 };
 
-const HELP = `${C.bold}pycode terminal${C.reset}  ${C.dim}(Python runs in your browser, so these are the commands available)${C.reset}
+const HELP = `${C.bold}csharpcode terminal${C.reset}  ${C.dim}(C# runs in your browser, so these are the commands available)${C.reset}
 
-  ${C.cyan}python${C.reset} file.py [args]   run a script            ${C.cyan}python${C.reset}            interactive Python
-  ${C.cyan}python -c${C.reset} "code"        run a line of code      ${C.cyan}python -m${C.reset} module   run a module
-  ${C.cyan}pip install${C.reset} name        install a package       ${C.cyan}pip list${C.reset}          available packages
-  ${C.cyan}pytest${C.reset} [path]           run tests
+  ${C.cyan}dotnet run${C.reset} file.cs [args]   run a program        ${C.cyan}dotnet run${C.reset}           run every .cs file in this folder
+  ${C.cyan}dotnet build${C.reset} [file.cs]      check for errors     ${C.cyan}dotnet test${C.reset} [folder]  run [Fact] tests
+  ${C.cyan}dotnet add package${C.reset} name     add a NuGet package  ${C.cyan}dotnet list package${C.reset}  installed packages
+  ${C.cyan}dotnet new console${C.reset} [-o dir] start a program      ${C.cyan}csharp${C.reset}               interactive C#
 
   ${C.cyan}ls${C.reset} [-a] [path]   ${C.cyan}cd${C.reset} path   ${C.cyan}pwd${C.reset}   ${C.cyan}cat${C.reset} file   ${C.cyan}head${C.reset}/${C.cyan}tail${C.reset} [-n N] file   ${C.cyan}wc${C.reset} [-l] file
   ${C.cyan}mkdir${C.reset} [-p] dir   ${C.cyan}touch${C.reset} file   ${C.cyan}rm${C.reset} [-r] path   ${C.cyan}cp${C.reset} from to   ${C.cyan}mv${C.reset} from to
@@ -32,6 +34,7 @@ const HELP = `${C.bold}pycode terminal${C.reset}  ${C.dim}(Python runs in your b
 `;
 
 type Mode = 'prompt' | 'running' | 'repl';
+type Pending = { kind: 'line' } | { kind: 'key' };
 
 interface Ctx {
   out: (s: string) => void;
@@ -46,29 +49,33 @@ export class Shell {
   private pos = 0;
   private history: string[] = [];
   private histIdx = -1;
-  private pendingInput: { id: number } | null = null;
-  private replPrompt = '>>> ';
+  private pendingInput: Pending | null = null;
+  /** Typed while interactive C# was busy: replayed at the next prompt, like a real terminal. */
+  private typeahead = '';
+  /** Between finishing a command and showing the next prompt, keys wait in typeahead too. */
+  private prompting = false;
+  /** After Ctrl+C, until the command ends: drop the stopped program's last output. */
+  private squelch = false;
+  private replPrompt = '> ';
   private replRunning = false;
-  /** When set, Python's stdout is collected here (for > and |). */
+  /** When set, the program's stdout is collected here (for > and |). */
   private capture: string[] | null = null;
 
   constructor(private term: Terminal) {
     try {
-      this.history = JSON.parse(localStorage.getItem('pycode:history') ?? '[]');
+      this.history = JSON.parse(localStorage.getItem('csharpcode:history') ?? '[]');
     } catch {}
     term.onData((d) => this.onData(d));
-    python.on((e) => {
+    dotnet.on((e) => {
       if (e.event === 'stream' && e.data.target === 'term') {
-        if (e.data.name === 'stdout' && this.capture) this.capture.push(e.data.text);
-        else this.write(e.data.name === 'stderr' ? C.red + e.data.text + C.reset : e.data.text);
+        const n = e.data.text.length;
+        if (this.squelch) dotnet.ack(n);
+        else if (e.data.name === 'stdout' && this.capture) {
+          this.capture.push(e.data.text);
+          dotnet.ack(n);
+        } else this.write(e.data.name === 'stderr' ? C.red + e.data.text + C.reset : e.data.text, () => dotnet.ack(n));
       } else if (e.event === 'input' && e.data.target === 'term') {
-        this.pendingInput = { id: e.data.id };
-        this.line = '';
-        this.pos = 0;
-        this.term.write('\x1b[s'); // remember where typed input starts
-      } else if (e.event === 'display' && e.data.target === 'term') {
-        if (e.data.data['image/png']) this.write(`${C.dim}[figure shown in the Plots window]${C.reset}\r\n`);
-        figureListeners.forEach((fn) => fn(e.data.data));
+        this.onRequest(e.data.kind, e.data.arg);
       }
     });
   }
@@ -82,20 +89,44 @@ export class Shell {
   }
 
   start() {
-    this.write(`${C.bold}${C.blue}pycode${C.reset} terminal. Type ${C.cyan}help${C.reset} to see the commands.\r\n`);
+    this.write(`${C.bold}${C.magenta}csharpcode${C.reset} terminal. Type ${C.cyan}help${C.reset} to see the commands.\r\n`);
     this.prompt();
+  }
+
+  /** A running program asks the terminal for something (Console.ReadLine, ReadKey, CursorLeft, WindowWidth…). */
+  private onRequest(kind: 'line' | 'key' | 'cursor' | 'size', arg: string | null) {
+    if (kind === 'size') return dotnet.sendReply(`${this.term.cols},${this.term.rows}`);
+    if (kind === 'cursor') {
+      // Wait until xterm has drawn everything written so far.
+      this.term.write('', () => {
+        const b = this.term.buffer.active;
+        dotnet.sendReply(`${b.cursorX},${b.cursorY}`);
+      });
+      return;
+    }
+    if (kind === 'key') {
+      this.pendingInput = { kind: 'key' };
+      return;
+    }
+    this.pendingInput = { kind: 'line' };
+    this.line = '';
+    this.pos = 0;
+    this.term.write('\x1b[s'); // remember where typed input starts
+    // Keys typed before the program asked: keep the text and Enter presses.
+    const typed = (arg ?? '').replace(/\x1b\[[0-9;]*[A-Za-z~]|\x1bO[A-Z]/g, '').replace(/[\x00-\x0c\x0e-\x1f\x7f]/g, '');
+    if (typed) this.onData(typed);
   }
 
   /* ---------------- output ---------------- */
 
-  write(s: string) {
-    this.term.write(s.replace(/\r?\n/g, '\r\n'));
+  write(s: string, done?: () => void) {
+    this.term.write(s.replace(/\r?\n/g, '\r\n'), done);
   }
 
   private promptText() {
     if (this.mode === 'repl') return this.replPrompt;
     const where = this.cwd === ROOT ? '~' : '~' + this.cwd.slice(ROOT.length);
-    return `${C.green}${C.bold}pycode${C.reset}:${C.blue}${C.bold}${where}${C.reset}$ `;
+    return `${C.green}${C.bold}csharpcode${C.reset}:${C.blue}${C.bold}${where}${C.reset}$ `;
   }
 
   private visibleLength(s: string) {
@@ -106,7 +137,18 @@ export class Shell {
     this.line = '';
     this.pos = 0;
     this.histIdx = -1;
-    this.term.write(this.promptText());
+    // Start the prompt on its own line, even if the program's output didn't end with one.
+    const text = this.promptText();
+    this.prompting = true;
+    this.term.write('', () => {
+      this.prompting = false;
+      this.term.write((this.term.buffer.active.cursorX > 0 ? '\r\n' : '') + text);
+      if (this.typeahead) {
+        const t = this.typeahead;
+        this.typeahead = '';
+        this.onData(t);
+      }
+    });
   }
 
   private redraw(promptText = this.pendingInput ? '' : this.promptText()) {
@@ -124,8 +166,21 @@ export class Shell {
 
   private onData(data: string) {
     if (data === '\x03') return this.ctrlC();
-    if (this.mode === 'running' && !this.pendingInput) return; // typing while a program runs is ignored
-    if (this.replRunning && !this.pendingInput) return;
+    if (this.pendingInput?.kind === 'key') {
+      // Console.ReadKey: hand over this key press as it is.
+      this.pendingInput = null;
+      dotnet.sendReply(data);
+      return;
+    }
+    if ((this.replRunning || this.prompting) && !this.pendingInput) {
+      this.typeahead += data;
+      return;
+    }
+    if (this.mode === 'running' && !this.pendingInput) {
+      // Typed while a program runs: Console.KeyAvailable / ReadKey can read it.
+      dotnet.pushKey(data);
+      return;
+    }
     if (data === '\x04') return this.ctrlD();
     if (data === '\x0c') {
       this.term.clear();
@@ -134,10 +189,14 @@ export class Shell {
     if (data.length > 1 && !data.startsWith('\x1b')) {
       // Paste: run each complete line.
       const parts = data.replace(/\r\n?/g, '\n').split('\n');
-      parts.forEach((p, i) => {
-        this.insert(p);
+      for (let i = 0; i < parts.length; i++) {
+        // Once a line starts something, the rest waits for it, as in a real terminal.
+        const rest = parts.slice(i).join('\r');
+        if (this.replRunning && !this.pendingInput) return void (this.typeahead += rest);
+        if (this.mode === 'running' && !this.pendingInput) return void (rest && dotnet.pushKey(rest));
+        this.insert(parts[i]);
         if (i < parts.length - 1) this.enter();
-      });
+      }
       return;
     }
     switch (data) {
@@ -202,30 +261,25 @@ export class Shell {
 
   private async ctrlC() {
     if (this.pendingInput || this.mode === 'running' || this.replRunning) {
-      this.write('^C\r\n');
-      const how = await python.stop();
-      if (how === 'restarted') {
-        this.write(`${C.yellow}Python was restarted to stop the program (variables were cleared; your files are safe).${C.reset}\r\n`);
-        this.pendingInput = null;
-        this.replRunning = false;
-        if (this.mode === 'repl') this.leaveRepl();
-        this.mode = 'prompt';
-        this.prompt();
-      }
+      this.write('\x1b[0m^C\r\n');
+      this.pendingInput = null;
+      // Output already on its way is dropped, so the program stops promptly on screen too.
+      this.squelch = true;
+      // If .NET has to be restarted, the command that was running reports it.
+      await dotnet.stop();
       return;
     }
     this.write('^C\r\n');
-    if (this.mode === 'repl') this.write(`${C.red}KeyboardInterrupt${C.reset}\r\n`);
-    this.replPrompt = '>>> ';
+    if (this.mode === 'repl') void dotnet.call('replCancel');
+    this.replPrompt = '> ';
     this.prompt();
   }
 
   private ctrlD() {
     if (this.pendingInput) {
-      const { id } = this.pendingInput;
       this.pendingInput = null;
       this.write('\r\n');
-      python.sendInput(id, null);
+      dotnet.sendReply(null);
       return;
     }
     if (this.mode === 'repl' && !this.line) {
@@ -238,10 +292,9 @@ export class Shell {
   private enter() {
     const text = this.line;
     if (this.pendingInput) {
-      const { id } = this.pendingInput;
       this.pendingInput = null;
       this.write('\r\n');
-      python.sendInput(id, text);
+      dotnet.sendReply(text);
       this.line = '';
       this.pos = 0;
       return;
@@ -252,7 +305,7 @@ export class Shell {
       if (this.history[this.history.length - 1] !== text) this.history.push(text);
       if (this.history.length > 200) this.history.shift();
       try {
-        localStorage.setItem('pycode:history', JSON.stringify(this.history));
+        localStorage.setItem('csharpcode:history', JSON.stringify(this.history));
         app.markBackupChanged();
       } catch {}
     }
@@ -265,22 +318,27 @@ export class Shell {
     this.replRunning = true;
     let r: string;
     try {
-      r = await python.call('replPush', text);
-    } catch {
+      r = await dotnet.call('replPush', text);
+    } catch (e: any) {
       r = 'done';
+      if (e?.restarted) {
+        this.write(`${C.yellow}C# was restarted to stop that, so interactive C# started over (your variables were cleared).${C.reset}\r\n`);
+        await dotnet.call('replStart').catch(() => {});
+      }
     }
     this.replRunning = false;
+    this.squelch = false;
     if (r === 'exit') {
       this.leaveRepl();
       return this.prompt();
     }
-    this.replPrompt = r === 'more' ? '... ' : '>>> ';
+    this.replPrompt = r === 'more' ? '* ' : '> ';
     this.prompt();
   }
 
   private leaveRepl() {
     this.mode = 'prompt';
-    this.replPrompt = '>>> ';
+    this.replPrompt = '> ';
   }
 
   /* ---------------- running commands ---------------- */
@@ -306,8 +364,10 @@ export class Shell {
         if (code !== 0) break;
       }
     } catch (e: any) {
-      this.write(`${C.red}${e?.message ?? e}${C.reset}\r\n`);
+      if (e?.restarted) this.write(`${C.yellow}C# was restarted to stop the program (your files are safe).${C.reset}\r\n`);
+      else this.write(`${C.red}${e?.message ?? e}${C.reset}\r\n`);
     }
+    this.squelch = false;
     if (this.mode === 'running') this.mode = 'prompt';
     if (this.mode === 'prompt') this.prompt();
     else if (this.mode === 'repl') this.prompt();
@@ -319,7 +379,7 @@ export class Shell {
     let last = stages[stages.length - 1];
     let redirect: { path: string; append: boolean } | null = null;
     const m = /^(.*?)\s*(>>?)\s*(\S+)\s*$/.exec(last);
-    if (m && !/^\s*python\s+-c/.test(last)) {
+    if (m) {
       last = m[1];
       redirect = { path: this.resolve(unquote(m[3])), append: m[2] === '>>' };
       stages[stages.length - 1] = last;
@@ -346,8 +406,8 @@ export class Shell {
     }
     if (redirect) {
       let content = stdin ?? '';
-      if (redirect.append && (await python.call('exists', redirect.path))) content = (await python.call('read', redirect.path)) + content;
-      await python.call('write', redirect.path, content);
+      if (redirect.append && (await dotnet.call('exists', redirect.path))) content = (await dotnet.call('read', redirect.path)) + content;
+      await dotnet.call('write', redirect.path, content);
       await app.refresh(dirName(redirect.path));
     }
     return code;
@@ -368,15 +428,15 @@ export class Shell {
 
   private async readText(path: string, ctx: Ctx): Promise<string | null> {
     const full = this.resolve(path);
-    if (!(await python.call('exists', full))) {
+    if (!(await dotnet.call('exists', full))) {
       ctx.err(`${path}: No such file or directory\n`);
       return null;
     }
-    if (await python.call('isDir', full)) {
+    if (await dotnet.call('isDir', full)) {
       ctx.err(`${path}: Is a directory\n`);
       return null;
     }
-    return python.call('read', full);
+    return dotnet.call('read', full);
   }
 
   private async command(argv: string[], ctx: Ctx): Promise<number> {
@@ -401,12 +461,12 @@ export class Shell {
           ctx.err(`cd: you can only use folders inside your workspace (~)\n`);
           return 1;
         }
-        if (!(await python.call('isDir', target))) {
+        if (!(await dotnet.call('isDir', target))) {
           ctx.err(`cd: ${plain[0]}: No such directory\n`);
           return 1;
         }
         this.cwd = target;
-        await python.call('chdir', target);
+        await dotnet.call('chdir', target);
         return 0;
       }
       case 'ls':
@@ -414,15 +474,15 @@ export class Shell {
         const targets = plain.length ? plain : ['.'];
         for (const t of targets) {
           const full = this.resolve(t);
-          if (!(await python.call('exists', full))) {
+          if (!(await dotnet.call('exists', full))) {
             ctx.err(`ls: ${t}: No such file or directory\n`);
             return 1;
           }
-          if (!(await python.call('isDir', full))) {
+          if (!(await dotnet.call('isDir', full))) {
             ctx.out(t + '\n');
             continue;
           }
-          const items: { name: string; dir: boolean; size: number }[] = await python.call('list', full);
+          const items: { name: string; dir: boolean; size: number }[] = await dotnet.call('list', full);
           const shown = items.filter((i) => flags.has('a') || !i.name.startsWith('.')).sort((a, b) => a.name.localeCompare(b.name));
           if (targets.length > 1) ctx.out(`${t}:\n`);
           if (flags.has('l')) {
@@ -485,18 +545,18 @@ export class Shell {
       case 'mkdir':
         for (const d of plain) {
           const full = this.resolve(d);
-          if ((await python.call('exists', full)) && !flags.has('p')) {
+          if ((await dotnet.call('exists', full)) && !flags.has('p')) {
             ctx.err(`mkdir: ${d}: File exists\n`);
             return 1;
           }
-          await python.call('mkdir', full);
+          await dotnet.call('mkdir', full);
           await app.refresh(dirName(full));
         }
         return 0;
       case 'touch':
         for (const f of plain) {
           const full = this.resolve(f);
-          if (!(await python.call('exists', full))) await python.call('write', full, '');
+          if (!(await dotnet.call('exists', full))) await dotnet.call('write', full, '');
           await app.refresh(dirName(full));
         }
         return 0;
@@ -507,16 +567,16 @@ export class Shell {
             ctx.err(`rm: refusing to remove ${f}\n`);
             return 1;
           }
-          if (!(await python.call('exists', full))) {
+          if (!(await dotnet.call('exists', full))) {
             if (!flags.has('f')) ctx.err(`rm: ${f}: No such file or directory\n`);
             if (!flags.has('f')) return 1;
             continue;
           }
-          if ((await python.call('isDir', full)) && !flags.has('r')) {
+          if ((await dotnet.call('isDir', full)) && !flags.has('r')) {
             ctx.err(`rm: ${f}: is a directory (use rm -r)\n`);
             return 1;
           }
-          await python.call('remove', full);
+          await dotnet.call('remove', full);
           await app.refresh(dirName(full));
         }
         return 0;
@@ -528,18 +588,18 @@ export class Shell {
         }
         const from = this.resolve(plain[0]);
         let to = this.resolve(plain[1]);
-        if (!(await python.call('exists', from))) {
+        if (!(await dotnet.call('exists', from))) {
           ctx.err(`${cmd}: ${plain[0]}: No such file or directory\n`);
           return 1;
         }
-        if (await python.call('isDir', to)) to = `${to}/${from.slice(from.lastIndexOf('/') + 1)}`;
-        if (cmd === 'mv') await python.call('rename', from, to);
+        if (await dotnet.call('isDir', to)) to = `${to}/${from.slice(from.lastIndexOf('/') + 1)}`;
+        if (cmd === 'mv') await dotnet.call('rename', from, to);
         else {
-          if (await python.call('isDir', from)) {
+          if (await dotnet.call('isDir', from)) {
             ctx.err('cp: copying folders is not supported\n');
             return 1;
           }
-          await python.call('write', to, await python.call('read', from, true));
+          await dotnet.call('write', to, await dotnet.call('read', from, true));
         }
         await app.refresh(dirName(from));
         await app.refresh(dirName(to));
@@ -547,7 +607,7 @@ export class Shell {
       }
       case 'open': {
         const full = this.resolve(plain[0] ?? '');
-        if (!(await python.call('exists', full)) || (await python.call('isDir', full))) {
+        if (!(await dotnet.call('exists', full)) || (await dotnet.call('isDir', full))) {
           ctx.err(`open: ${plain[0] ?? ''}: not a file\n`);
           return 1;
         }
@@ -557,54 +617,156 @@ export class Shell {
       case 'history':
         ctx.out(this.history.map((h, i) => `${String(i + 1).padStart(4)}  ${h}\n`).join(''));
         return 0;
-      case 'python':
-      case 'python3':
-      case 'py':
-        return this.python(args, ctx);
-      case 'pip':
-      case 'pip3':
-        return python.call('pip', args);
-      case 'pytest':
-        return this.python(['-m', 'pytest', '-p', 'no:cacheprovider', ...args], ctx);
+      case 'dotnet':
+        return this.dotnet(args, ctx);
+      case 'csharp':
+      case 'csi':
+        return this.repl(ctx);
       case 'exit':
         ctx.out('This terminal stays open; close the panel to hide it.\n');
         return 0;
       default:
-        if (/\.py$/.test(cmd)) return this.python([cmd, ...args], ctx);
+        if (/\.cs$/.test(cmd)) return this.dotnet(['run', cmd, ...args], ctx);
         ctx.err(`${cmd}: command not found. Type ${C.cyan}help${C.red} to see the available commands.\n`);
         return 127;
     }
   }
 
-  private async python(args: string[], ctx: Ctx): Promise<number> {
-    if (!args.length) {
-      if (ctx.stdin !== undefined) {
-        ctx.err('Piping into python is not supported here.\n');
+  private async repl(ctx: Ctx): Promise<number> {
+    if (ctx.stdin !== undefined) {
+      ctx.err('Piping into csharp is not supported here.\n');
+      return 1;
+    }
+    const banner: string = await dotnet.call('replStart');
+    this.write(banner + '\n');
+    this.mode = 'repl';
+    return 0;
+  }
+
+  private async isFile(full: string) {
+    return (await dotnet.call('exists', full)) && !(await dotnet.call('isDir', full));
+  }
+
+  /** Splits `dotnet run` arguments into the thing to run and the program's own arguments. */
+  private async target(cmd: string, args: string[], ctx: Ctx): Promise<{ mode: 'file' | 'project'; path: string; rest: string[] } | null> {
+    let rest = [...args];
+    let path: string | null = null;
+    const pi = rest.findIndex((a) => a === '--project' || a === '--file');
+    if (pi >= 0) {
+      path = rest[pi + 1] ?? null;
+      rest.splice(pi, 2);
+    } else if (rest.length && rest[0] !== '--' && !rest[0].startsWith('-')) {
+      path = rest.shift()!;
+    }
+    if (rest[0] === '--') rest = rest.slice(1);
+    const full = path ? this.resolve(path) : this.cwd;
+    if (!(await dotnet.call('exists', full))) {
+      ctx.err(`dotnet ${cmd}: ${path}: No such file or folder\n`);
+      return null;
+    }
+    if (await this.isFile(full)) {
+      if (!/\.cs$/i.test(full)) {
+        ctx.err(`dotnet ${cmd}: ${path} is not a C# file (.cs)\n`);
+        return null;
+      }
+      return { mode: 'file', path: full, rest };
+    }
+    return { mode: 'project', path: full, rest };
+  }
+
+  private async dotnet(args: string[], ctx: Ctx): Promise<number> {
+    const [sub, ...rest] = args;
+    switch (sub) {
+      case undefined:
+      case '-h':
+      case '--help':
+      case 'help':
+        ctx.out(HELP);
+        return 0;
+      case '--version':
+        ctx.out(`${app.dotnetVersion}\n`);
+        return 0;
+      case '--info':
+        ctx.out(`.NET ${app.dotnetVersion} (WebAssembly, in your browser)\nC# ${app.csharpVersion}\n`);
+        return 0;
+      case 'run': {
+        const t = await this.target('run', rest, ctx);
+        if (!t) return 1;
+        return dotnet.call('run', t.mode, t.path, t.rest, this.cwd, 'term');
+      }
+      case 'build': {
+        const t = await this.target('build', rest, ctx);
+        if (!t) return 1;
+        return dotnet.call('build', t.mode, t.path, this.cwd);
+      }
+      case 'test': {
+        const fi = rest.indexOf('--filter');
+        const filter = fi >= 0 ? (rest[fi + 1] ?? null) : null;
+        const plainArgs = rest.filter((a, i) => !a.startsWith('-') && rest[i - 1] !== '--filter');
+        const dir = this.resolve(plainArgs[0] ?? '.');
+        if (!(await dotnet.call('isDir', dir))) {
+          ctx.err(`dotnet test: ${plainArgs[0]} is not a folder\n`);
+          return 1;
+        }
+        return dotnet.call('test', dir, filter, this.cwd);
+      }
+      case 'add':
+      case 'remove':
+      case 'list': {
+        // dotnet add package X / dotnet remove package X / dotnet list package
+        if (rest[0] !== 'package') {
+          ctx.err(`Usage: dotnet ${sub} package${sub === 'list' ? '' : ' <name>'}\n`);
+          return 1;
+        }
+        return dotnet.call('packages', sub, rest.slice(1));
+      }
+      case 'package': {
+        // .NET 10 spelling: dotnet package add X / remove X / list
+        const [verb, ...more] = rest;
+        if (verb !== 'add' && verb !== 'remove' && verb !== 'list') {
+          ctx.err('Usage: dotnet package add|remove|list [name]\n');
+          return 1;
+        }
+        return dotnet.call('packages', verb, more);
+      }
+      case 'new': {
+        const [template, ...opts] = rest;
+        if (!template || template === 'list') {
+          ctx.out('Templates:\n  console    a program (Program.cs)\n  class      a class file (dotnet new class -n Name)\n');
+          return 0;
+        }
+        const oi = opts.findIndex((o) => o === '-o' || o === '--output');
+        const ni = opts.findIndex((o) => o === '-n' || o === '--name');
+        const name = ni >= 0 ? opts[ni + 1] : undefined;
+        const dir = oi >= 0 ? this.resolve(opts[oi + 1]) : name && template === 'console' ? this.resolve(name) : this.cwd;
+        let file: string, content: string;
+        if (template === 'console') {
+          file = `${dir}/Program.cs`;
+          content = '// See https://aka.ms/new-console-template for more information\nConsole.WriteLine("Hello, World!");\n';
+        } else if (template === 'class') {
+          const cls = (name ?? 'Class1').replace(/[^A-Za-z0-9_]/g, '') || 'Class1';
+          file = `${dir}/${cls}.cs`;
+          content = `public class ${cls}\n{\n}\n`;
+        } else {
+          ctx.err(`dotnet new: no template called "${template}". Try: dotnet new console\n`);
+          return 1;
+        }
+        if (await dotnet.call('exists', file)) {
+          ctx.err(`dotnet new: ${relFrom(this.cwd, file)} already exists\n`);
+          return 1;
+        }
+        await dotnet.call('write', file, content);
+        await app.refresh(dirName(file));
+        ctx.out(`Created ${relFrom(this.cwd, file)}\n`);
+        return 0;
+      }
+      case 'repl':
+        return this.repl(ctx);
+      default:
+        if (/\.cs$/i.test(sub)) return this.dotnet(['run', sub, ...rest], ctx);
+        ctx.err(`dotnet ${sub}: not available here. Type ${C.cyan}dotnet help${C.red} to see the commands.\n`);
         return 1;
-      }
-      const banner: string = await python.call('replStart');
-      this.write(banner + '\n');
-      this.mode = 'repl';
-      return 0;
     }
-    if (args[0] === '-V' || args[0] === '--version') {
-      ctx.out(`Python ${app.pythonVersion}\n`);
-      return 0;
-    }
-    if (args[0] === '-c') return python.call('runCode', args[1] ?? '', args.slice(2), 'term');
-    if (args[0] === '-m') {
-      if (!args[1]) {
-        ctx.err('python -m needs a module name\n');
-        return 2;
-      }
-      return python.call('runModule', args[1], args.slice(2), 'term');
-    }
-    const path = this.resolve(args[0]);
-    if (!(await python.call('exists', path))) {
-      ctx.err(`python: can't open file '${args[0]}': No such file or directory\n`);
-      return 2;
-    }
-    return python.call('runScript', path, args.slice(1), 'term');
   }
 
   /* ---------------- Tab completion ---------------- */
@@ -620,11 +782,11 @@ export class Shell {
     const stem = word.slice(slash + 1);
     let options: string[] = [];
     if (isFirst && !dirPart) {
-      options = ['python', 'pip', 'pytest', 'ls', 'cd', 'pwd', 'cat', 'head', 'tail', 'mkdir', 'touch', 'rm', 'cp', 'mv', 'echo', 'grep', 'wc', 'open', 'clear', 'history', 'help'].filter((c) => c.startsWith(stem));
+      options = ['dotnet', 'csharp', 'ls', 'cd', 'pwd', 'cat', 'head', 'tail', 'mkdir', 'touch', 'rm', 'cp', 'mv', 'echo', 'grep', 'wc', 'open', 'clear', 'history', 'help'].filter((c) => c.startsWith(stem));
     } else {
       const dir = this.resolve(dirPart || '.');
       try {
-        const items: { name: string; dir: boolean }[] = await python.call('list', dir);
+        const items: { name: string; dir: boolean }[] = await dotnet.call('list', dir);
         options = items.filter((i) => i.name.startsWith(stem)).map((i) => i.name + (i.dir ? '/' : ''));
       } catch {}
     }
@@ -641,9 +803,6 @@ export class Shell {
     this.redraw();
   }
 }
-
-/** Figures from scripts run in the terminal (plt.show()). */
-export const figureListeners = new Set<(data: Record<string, string>) => void>();
 
 function splitTop(s: string, sep: string): string[] {
   const out: string[] = [];
@@ -690,3 +849,5 @@ function tokenize(s: string): string[] {
 }
 
 const unquote = (s: string) => s.replace(/^(['"])(.*)\1$/, '$2');
+
+const relFrom = (cwd: string, p: string) => (p.startsWith(cwd + '/') ? p.slice(cwd.length + 1) : p);

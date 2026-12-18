@@ -13,8 +13,8 @@
   let fit: FitAddon;
 
   const themes = {
-    dark: { background: '#1b1f27', foreground: '#e6e9ef', cursor: '#4f9cf7', selectionBackground: '#2f4a73', black: '#1b1f27', blue: '#4f9cf7', cyan: '#56c8d8', green: '#3fb27f', red: '#ef6461', yellow: '#e5b450', brightBlack: '#6b7689' },
-    light: { background: '#ffffff', foreground: '#1f2430', cursor: '#2f7fe0', selectionBackground: '#cfe0fb', black: '#1f2430', blue: '#2f7fe0', cyan: '#0e7490', green: '#2c9a6a', red: '#d64541', yellow: '#a16207', brightBlack: '#8a94a6' },
+    dark: { background: '#1b1f27', foreground: '#e6e9ef', cursor: '#4f9cf7', selectionBackground: '#2f4a73', black: '#1b1f27', blue: '#4f9cf7', cyan: '#56c8d8', green: '#3fb27f', red: '#ef6461', yellow: '#e5b450', magenta: '#c792ea', white: '#c9ced8', brightBlack: '#6b7689', brightRed: '#ff8a80', brightGreen: '#69e0a5', brightYellow: '#ffd479', brightBlue: '#82b8ff', brightMagenta: '#e0a8ff', brightCyan: '#8ae6f0', brightWhite: '#ffffff' },
+    light: { background: '#ffffff', foreground: '#1f2430', cursor: '#2f7fe0', selectionBackground: '#cfe0fb', black: '#1f2430', blue: '#2f7fe0', cyan: '#0e7490', green: '#2c9a6a', red: '#d64541', yellow: '#a16207', magenta: '#7c3aed', white: '#6b7280', brightBlack: '#8a94a6', brightRed: '#b91c1c', brightGreen: '#15803d', brightYellow: '#92400e', brightBlue: '#1d4ed8', brightMagenta: '#6d28d9', brightCyan: '#0e7490', brightWhite: '#111827' },
   };
 
   onMount(() => {
@@ -32,8 +32,8 @@
     term.open(host);
     const shell = new Shell(term);
     terminal.shell = shell;
-    // Wait for Python, so the first prompt appears when commands work.
-    term.write('\x1b[2mStarting Python…\x1b[0m');
+    // Wait for C#, so the first prompt appears when commands work.
+    term.write('\x1b[2mStarting C#…\x1b[0m');
     const startShell = () => {
       term.write('\r\x1b[2K');
       shell.start();

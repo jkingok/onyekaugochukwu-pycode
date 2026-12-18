@@ -4,13 +4,12 @@
   import Help from './components/Help.svelte';
   import Welcome from './components/Welcome.svelte';
   import CodeEditor from './components/CodeEditor.svelte';
-  import Notebook from './components/Notebook.svelte';
   import FileViews from './components/FileViews.svelte';
   import TerminalPanel from './components/TerminalPanel.svelte';
   import Panels from './components/Panels.svelte';
   import { app, baseName, closeListeners, renameListeners } from './state.svelte';
   import { disposeModel, renameModel } from './editor/models';
-  import { python } from './python/client';
+  import { dotnet } from './dotnet/client';
 
   let sideWidth = $state(260);
   let panelHeight = $state(260);
@@ -89,8 +88,8 @@
   }
 
   function onStorage(e: StorageEvent) {
-    if (e.key === 'pycode:backup') app.syncBackup(e.newValue);
-    else if (e.key === null || e.key.startsWith('pycode:')) app.markBackupChanged();
+    if (e.key === 'csharpcode:backup') app.syncBackup(e.newValue);
+    else if (e.key === null || e.key.startsWith('csharpcode:')) app.markBackupChanged();
   }
 
   function elapsedSinceBackup(timestamp: number) {
@@ -107,17 +106,12 @@
   }
 
   const problemCount = $derived(Object.entries(app.problems).filter(([p]) => app.tabs.some((t) => t.path === p)).reduce((n, [, l]) => n + l.length, 0));
-  const tabIcon = (p: string) => (/\.ipynb$/i.test(p) ? 'notebook' : /\.pyw?$/i.test(p) ? 'python' : /\.(png|jpe?g|gif|svg|webp)$/i.test(p) ? 'image' : /\.csv$/i.test(p) ? 'table' : 'file');
+  const tabIcon = (p: string) => (/\.cs$/i.test(p) ? 'csharp' : /\.(png|jpe?g|gif|svg|webp)$/i.test(p) ? 'image' : /\.csv$/i.test(p) ? 'table' : 'file');
 </script>
 
 <svelte:window onkeydown={onKey} onbeforeunload={beforeUnload} onstorage={onStorage} />
 
 <div class="app">
-  {#if app.stackSwitchingSupported === false}
-    <div class="compat-banner" role="status" aria-label="Browser compatibility warning">
-      WebAssembly stack switching is unavailable in this browser. Some Python features, including on-demand package loading, may not work. Check your browser security settings or use a browser with JSPI support.
-    </div>
-  {/if}
   {#if app.backup.changedAt !== null}
     <div class="backup-banner" role="region" aria-label="Backup reminder">
       <span>{elapsedSinceBackup(app.backup.changedAt)} since you last backed up. Changes could be lost if you leave. <button class="backup-link" onclick={() => app.downloadAll()} disabled={app.busy || app.backupDownloading}>Download all data</button> before leaving this site.</span>
@@ -126,13 +120,13 @@
   <div class="top">
     <nav class="rail" aria-label="Main">
       <button class="logo" title="Home" onclick={() => (app.active = null)}>
-        <svg viewBox="0 0 64 64" width="28" height="28" aria-hidden="true"><path d="M31.5 9c-9 0-8.4 3.9-8.4 3.9v4.1h8.6v1.2H19.6S14 17.6 14 26.5s4.9 8.6 4.9 8.6h2.9V31s-.2-4.9 4.8-4.9h8.4s4.7.1 4.7-4.5v-7.7S40.4 9 31.5 9z" fill="#4f9cf7" /><path d="M32.5 55c9 0 8.4-3.9 8.4-3.9V47h-8.6v-1.2h12.1S50 46.4 50 37.5s-4.9-8.6-4.9-8.6h-2.9V33s.2 4.9-4.8 4.9H29s-4.7-.1-4.7 4.5v7.7S23.6 55 32.5 55z" fill="#f5c542" /></svg>
+<svg viewBox="0 0 64 64" width="28" height="28" aria-hidden="true"><path d="M32 4l24.2 14v28L32 60 7.8 46V18z" fill="#9b4dca" /><path d="M32 4l24.2 14L32 32 7.8 18z" fill="#b36ae0" /><path d="M32 32l24.2-14v28L32 60z" fill="#7d32ad" /><text x="31" y="41.5" text-anchor="middle" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-weight="700" font-size="22" fill="#fff">C#</text></svg>
       </button>
       <button class="rail-btn" class:on={app.sideOpen && app.side === 'explorer'} onclick={() => showSide('explorer')} title="Explorer"><Icon name="files" size={21} /></button>
       <button class="rail-btn" class:on={app.panelOpen && app.panel === 'terminal'} onclick={() => { app.panelOpen = !(app.panelOpen && app.panel === 'terminal'); app.panel = 'terminal'; }} title="Terminal (Ctrl+`)"><Icon name="terminal" size={20} /></button>
       <span class="grow"></span>
       {#if installPrompt}
-        <button class="rail-btn" onclick={async () => { await installPrompt.prompt(); installPrompt = null; }} title="Install pycode as an app"><Icon name="install" size={20} /></button>
+        <button class="rail-btn" onclick={async () => { await installPrompt.prompt(); installPrompt = null; }} title="Install csharpcode as an app"><Icon name="install" size={20} /></button>
       {/if}
       <button class="rail-btn" onclick={toggleTheme} title="Switch theme"><Icon name={app.settings.theme === 'dark' ? 'sun' : 'moon'} size={20} /></button>
       <button class="rail-btn" class:on={app.sideOpen && app.side === 'help'} onclick={() => showSide('help')} title="Settings & help"><Icon name="settings" size={20} /></button>
@@ -150,7 +144,7 @@
         <div class="tabbar" role="tablist">
           {#each app.tabs as t (t.path)}
             <div class="tab" class:on={t.path === app.active} role="tab" aria-selected={t.path === app.active} onauxclick={(e) => e.button === 1 && app.close(t.path)} title={t.path}>
-              <button class="tab-title" onclick={() => { app.active = t.path; if (t.kind === 'notebook') app.notebook = t.path; app.persistTabs(); }}>
+              <button class="tab-title" onclick={() => { app.active = t.path; app.persistTabs(); }}>
                 <span class="ticon {tabIcon(t.path)}"><Icon name={tabIcon(t.path)} size={13} /></span>
                 <span class="tname">{baseName(t.path)}</span>
               </button>
@@ -163,9 +157,7 @@
         <div class="content">
           {#each app.tabs as t (t.path)}
             <div class="view" class:hidden={t.path !== app.active}>
-              {#if t.kind === 'notebook'}
-                <Notebook path={t.path} />
-              {:else if t.kind === 'image' || t.kind === 'csv'}
+              {#if t.kind === 'image' || t.kind === 'csv'}
                 <FileViews path={t.path} kind={t.kind} />
               {:else}
                 <CodeEditor path={t.path} />
@@ -181,20 +173,20 @@
       <div class="hsplit" class:hidden={!app.panelOpen} onpointerdown={(e) => drag(e, 'panel')} role="separator" aria-orientation="horizontal" aria-label="Resize"></div>
       <section class="panel" class:hidden={!app.panelOpen} style="height:{panelHeight}px">
         <div class="ptabs">
-          {#each [['terminal', 'Terminal'], ['plots', 'Plots'], ['variables', 'Variables'], ['problems', 'Problems']] as [id, label]}
+          {#each [['terminal', 'Terminal'], ['problems', 'Problems']] as [id, label]}
             <button class="ptab" class:on={app.panel === id} onclick={() => (app.panel = id as typeof app.panel)}>
               {label}{#if id === 'problems' && problemCount}<span class="badge">{problemCount}</span>{/if}
             </button>
           {/each}
           <span class="grow"></span>
           {#if app.busy}
-            <button class="btn ghost small" onclick={() => python.stop()} title="Stop the running program">■ Stop</button>
+            <button class="btn ghost small" onclick={() => dotnet.stop()} title="Stop the running program">■ Stop</button>
           {/if}
           <button class="pclose" onclick={() => (app.panelOpen = false)} title="Hide panel"><Icon name="x" size={13} /></button>
         </div>
         <div class="pbody">
           <div class="pfill" class:hidden={app.panel !== 'terminal'}><TerminalPanel visible={app.panelOpen && app.panel === 'terminal'} /></div>
-          {#if app.panel !== 'terminal'}<div class="pfill"><Panels panel={app.panel as 'plots' | 'variables' | 'problems'} /></div>{/if}
+          {#if app.panel === 'problems'}<div class="pfill"><Panels /></div>{/if}
         </div>
       </section>
     </main>
@@ -202,13 +194,13 @@
 
   <footer class="status">
     <span class="st" class:busy={app.busy || app.status === 'starting'} class:err={app.status === 'error'}>
-      <Icon name="python" size={13} /> Python {app.pythonVersion || ''} · {app.statusText}
+      <Icon name="csharp" size={13} /> C# {app.csharpVersion || ''}{app.dotnetVersion ? ` · .NET ${app.dotnetVersion}` : ''} · {app.statusText}
     </span>
     <span class="grow"></span>
     {#if app.activeTab && app.activeTab.kind !== 'image'}
       <span>Ln {app.cursor.line}, Col {app.cursor.column}</span>
       <span>Spaces: 4</span>
-      <span>{app.activeTab.kind === 'notebook' ? 'Jupyter notebook' : /\.pyw?$/.test(app.activeTab.path) ? 'Python' : 'Text'}</span>
+      <span>{app.activeTab.path.endsWith('.cs') ? 'C#' : 'Text'}</span>
     {/if}
     <button class="sbtn" onclick={() => { app.panelOpen = true; app.panel = 'problems'; }}><Icon name="warning" size={12} /> {problemCount}</button>
   </footer>
@@ -245,8 +237,7 @@
     height: 100vh;
     overflow: hidden;
   }
-  .backup-banner,
-  .compat-banner {
+  .backup-banner {
     flex: none;
     display: flex;
     justify-content: center;
@@ -419,11 +410,8 @@
   .ticon {
     display: inline-flex;
   }
-  .ticon.python {
-    color: #f5c542;
-  }
-  .ticon.notebook {
-    color: #f0883e;
+  .ticon.csharp {
+    color: #b36ae0;
   }
   .ticon.table {
     color: #3fb27f;

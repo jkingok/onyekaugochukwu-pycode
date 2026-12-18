@@ -1,11 +1,6 @@
-// Engine files (Pyodide, packages, Ruff): fetched from the hosted site, or
-// unpacked from base64 inside the single-file build. Packages that weren't
-// bundled are fetched from Pyodide's CDN when the computer is online.
-import { files, lock, pyodideVersion } from 'virtual:pycode-assets';
-
-export { lock, pyodideVersion };
-
-const CDN = `https://cdn.jsdelivr.net/pyodide/v${pyodideVersion}/full/`;
+// Engine files (.NET runtime, libraries, Roslyn): fetched from the hosted
+// site, or unpacked from base64 inside the single-file build.
+import { files } from 'virtual:csharpcode-assets';
 
 async function gunzip(bytes: Uint8Array): Promise<Uint8Array> {
   const stream = new Blob([bytes as BlobPart]).stream().pipeThrough(new DecompressionStream('gzip'));
@@ -29,14 +24,7 @@ export function getAsset(name: string): Promise<Uint8Array> {
   if (!cache.has(name)) {
     const p = (async () => {
       const f = (files as Record<string, { gz: boolean; url?: string; load?: () => Promise<string> }>)[name];
-      if (!f) {
-        // A package that wasn't bundled: try the internet.
-        if (!name.startsWith('pkg/')) throw new Error(`Missing file ${name}`);
-        if (!navigator.onLine) throw new Error(`${name.slice(4)} isn't included offline. Connect to the internet once to download it.`);
-        const r = await fetch(CDN + name.slice(4));
-        if (!r.ok) throw new Error(`Could not download ${name.slice(4)} (${r.status})`);
-        return new Uint8Array(await r.arrayBuffer());
-      }
+      if (!f) throw new Error(`Missing file ${name}`);
       let bytes: Uint8Array;
       if (f.load) bytes = fromBase64(await f.load());
       else {

@@ -5,3 +5,5 @@ vendor
 test-output
 *.log
 .DS_Store
+dotnet/bin
+dotnet/obj
