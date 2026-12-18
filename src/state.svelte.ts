@@ -45,6 +45,7 @@ function load<T>(key: string, fallback: T): T {
 function save(key: string, v: unknown) {
   try {
     localStorage.setItem('pycode:' + key, JSON.stringify(v));
+    if (key !== 'backup') app.markBackupChanged();
   } catch {}
 }
 
@@ -81,6 +82,8 @@ class AppState {
   /** Last notebook that was active, for the Variables panel. */
   notebook = $state<string | null>(null);
   variablesVersion = $state(0);
+  backup = $state(load<BackupStatus>('backup', { changedAt: null, changeCount: 0 }));
+  backupDownloading = $state(false);
 
   private toastId = 0;
 
@@ -104,6 +107,7 @@ class AppState {
     if (!top.length && !localStorage.getItem('pycode:seeded')) {
       for (const [rel, content] of Object.entries(sampleFiles())) await python.call('write', `${ROOT}/${rel}`, content);
       localStorage.setItem('pycode:seeded', '1');
+      this.markBackupChanged();
       await this.refresh(ROOT);
     }
     const ws = load<{ tabs: string[]; active: string | null }>('workspace', { tabs: [], active: null });
@@ -122,6 +126,7 @@ class AppState {
         // Code may have created or changed files.
         this.refreshAll();
         this.variablesVersion++;
+        if (e.data.target !== '*') this.markBackupChanged();
       }
     } else if (e.event === 'status') {
       this.statusText = e.data.text;
@@ -193,6 +198,7 @@ class AppState {
 
   async writeFile(path: string, content: string | Uint8Array) {
     await python.call('write', path, content);
+    this.markBackupChanged();
     this.setDirty(path, false);
     await this.refresh(dirName(path));
   }
@@ -216,6 +222,7 @@ class AppState {
     const name = await this.ask(`New folder in ${relPath(dir)}`, 'new_folder', 'Create');
     if (!name) return;
     await python.call('mkdir', `${dir}/${name}`);
+    this.markBackupChanged();
     this.expanded[dir] = true;
     await this.refresh(dir);
   }
@@ -226,6 +233,7 @@ class AppState {
     const to = `${dirName(path)}/${name}`;
     if (await python.call('exists', to)) return this.toast('error', `${name} already exists.`);
     await python.call('rename', path, to);
+    this.markBackupChanged();
     for (const t of this.tabs) {
       if (t.path === path || t.path.startsWith(path + '/')) {
         const old = t.path;
@@ -246,6 +254,7 @@ class AppState {
       this.close(t.path);
     }
     await python.call('remove', path);
+    this.markBackupChanged();
     await this.refresh(dirName(path));
   }
 
@@ -253,6 +262,7 @@ class AppState {
     for (const f of files) {
       await python.call('write', `${dir}/${f.name}`, new Uint8Array(await f.arrayBuffer()));
     }
+    if (files.length) this.markBackupChanged();
     this.expanded[dir] = true;
     await this.refresh(dir);
     this.toast('success', `Uploaded ${files.length === 1 ? files[0].name : `${files.length} files`} to ${relPath(dir)}.`);
@@ -266,6 +276,62 @@ class AppState {
     a.download = baseName(path);
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 10_000);
+  }
+
+  async downloadAll() {
+    if (this.busy || this.backupDownloading) return;
+    this.backupDownloading = true;
+    const changeCount = this.backup.changeCount;
+    try {
+      const state = Object.keys(localStorage)
+        .filter((key) => key.startsWith('pycode:') && key !== 'pycode:backup')
+        .sort()
+        .map((key) => [key, localStorage.getItem(key)]);
+      const bytes: Uint8Array = await python.call('exportZip', JSON.stringify(state));
+      const url = URL.createObjectURL(new Blob([bytes as BlobPart], { type: 'application/zip' }));
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `pycode-backup-${new Date().toISOString().slice(0, 10)}.zip`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 10_000);
+      this.clearBackup(changeCount);
+      this.toast('success', 'Downloaded a backup of your project files and pycode browser data.');
+    } catch (e: any) {
+      this.toast('error', `Backup download failed: ${e?.message ?? e}`);
+    } finally {
+      this.backupDownloading = false;
+    }
+  }
+
+  syncBackup(value: string | null) {
+    try {
+      const backup: BackupStatus = JSON.parse(value ?? '');
+      if ((backup.changedAt === null || typeof backup.changedAt === 'number') && Number.isInteger(backup.changeCount) && backup.changeCount >= 0) {
+        this.backup = backup;
+        return;
+      }
+    } catch {}
+    this.markBackupChanged();
+  }
+
+  markBackupChanged() {
+    this.backup = {
+      changedAt: this.backup.changedAt ?? Date.now(),
+      changeCount: this.backup.changeCount + 1,
+    };
+    this.persistBackup();
+  }
+
+  clearBackup(expectedChangeCount: number) {
+    if (this.backup.changeCount !== expectedChangeCount) return;
+    this.backup = { changedAt: null, changeCount: 0 };
+    this.persistBackup();
+  }
+
+  private persistBackup() {
+    try {
+      localStorage.setItem('pycode:backup', JSON.stringify(this.backup));
+    } catch {}
   }
 
   saveSettings() {
@@ -283,6 +349,11 @@ class AppState {
     const i = this.toasts.findIndex((t) => t.id === id);
     if (i >= 0) this.toasts.splice(i, 1);
   }
+}
+
+interface BackupStatus {
+  changedAt: number | null;
+  changeCount: number;
 }
 
 export const closeListeners = new Set<(path: string) => void>();

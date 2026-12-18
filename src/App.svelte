@@ -16,6 +16,7 @@
   let panelHeight = $state(260);
   let installPrompt = $state<any>(null);
   let promptValue = $state('');
+  let backupNow = $state(Date.now());
 
   closeListeners.add((p) => disposeModel(p));
   renameListeners.add((from, to) => renameModel(from, to));
@@ -25,6 +26,11 @@
   });
   $effect(() => {
     if (app.prompt) promptValue = app.prompt.value;
+  });
+  $effect(() => {
+    if (app.backup.changedAt === null) return;
+    const timer = window.setInterval(() => (backupNow = Date.now()), 1000);
+    return () => window.clearInterval(timer);
   });
 
   window.addEventListener('beforeinstallprompt', (e) => {
@@ -76,13 +82,42 @@
     app.prompt = null;
   }
 
+  function beforeUnload(e: BeforeUnloadEvent) {
+    if (app.backup.changedAt === null) return;
+    e.preventDefault();
+    e.returnValue = '';
+  }
+
+  function onStorage(e: StorageEvent) {
+    if (e.key === 'pycode:backup') app.syncBackup(e.newValue);
+    else if (e.key === null || e.key.startsWith('pycode:')) app.markBackupChanged();
+  }
+
+  function elapsedSinceBackup(timestamp: number) {
+    const minutes = Math.floor((backupNow - timestamp) / 60_000);
+    if (minutes < 1) return 'Less than a minute';
+    if (minutes < 60) return `${minutes} ${minutes === 1 ? 'minute' : 'minutes'}`;
+    const hours = Math.floor(minutes / 60);
+    if (hours < 24) {
+      const remainingMinutes = minutes % 60;
+      return `${hours} ${hours === 1 ? 'hour' : 'hours'}${remainingMinutes ? ` ${remainingMinutes} ${remainingMinutes === 1 ? 'minute' : 'minutes'}` : ''}`;
+    }
+    const days = Math.floor(hours / 24);
+    return `${days} ${days === 1 ? 'day' : 'days'}`;
+  }
+
   const problemCount = $derived(Object.entries(app.problems).filter(([p]) => app.tabs.some((t) => t.path === p)).reduce((n, [, l]) => n + l.length, 0));
   const tabIcon = (p: string) => (/\.ipynb$/i.test(p) ? 'notebook' : /\.pyw?$/i.test(p) ? 'python' : /\.(png|jpe?g|gif|svg|webp)$/i.test(p) ? 'image' : /\.csv$/i.test(p) ? 'table' : 'file');
 </script>
 
-<svelte:window onkeydown={onKey} />
+<svelte:window onkeydown={onKey} onbeforeunload={beforeUnload} onstorage={onStorage} />
 
 <div class="app">
+  {#if app.backup.changedAt !== null}
+    <div class="backup-banner" role="region" aria-label="Backup reminder">
+      <span>{elapsedSinceBackup(app.backup.changedAt)} since you last backed up. Changes could be lost if you leave. <button class="backup-link" onclick={() => app.downloadAll()} disabled={app.busy || app.backupDownloading}>Download all data</button> before leaving this site.</span>
+    </div>
+  {/if}
   <div class="top">
     <nav class="rail" aria-label="Main">
       <button class="logo" title="Home" onclick={() => (app.active = null)}>
@@ -204,6 +239,33 @@
     flex-direction: column;
     height: 100vh;
     overflow: hidden;
+  }
+  .backup-banner {
+    flex: none;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    padding: 8px 14px;
+    background: var(--warn-bg);
+    color: var(--warn-text);
+    border-bottom: 1px solid var(--border);
+    font-size: 13px;
+    line-height: 1.4;
+    text-align: center;
+  }
+  .backup-link {
+    background: none;
+    border: 0;
+    color: inherit;
+    font: inherit;
+    font-weight: 700;
+    text-decoration: underline;
+    cursor: pointer;
+    padding: 0;
+  }
+  .backup-link:disabled {
+    opacity: 0.6;
+    cursor: wait;
   }
   .top {
     flex: 1;

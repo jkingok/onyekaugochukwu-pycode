@@ -253,6 +253,7 @@ export class Shell {
       if (this.history.length > 200) this.history.shift();
       try {
         localStorage.setItem('pycode:history', JSON.stringify(this.history));
+        app.markBackupChanged();
       } catch {}
     }
     void this.execute(text);

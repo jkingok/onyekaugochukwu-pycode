@@ -222,6 +222,26 @@ const handlers: Record<string, (...args: any[]) => any> = {
   read(path: string, binary = false) {
     return binary ? py.FS.readFile(path) : py.FS.readFile(path, { encoding: 'utf8' });
   },
+  exportZip(state: string) {
+    const globals = py.toPy({ _pycode_state: state });
+    try {
+      py.runPython(`
+import os
+import zipfile
+
+with zipfile.ZipFile('/tmp/pycode-backup.zip', 'w', compression=zipfile.ZIP_DEFLATED) as archive:
+    for root, dirs, names in os.walk('/workspace'):
+        dirs.sort()
+        for name in sorted(names):
+            path = os.path.join(root, name)
+            archive.write(path, os.path.relpath(path, '/workspace'))
+    archive.writestr('pycode-state.json', _pycode_state)
+`, { globals });
+    } finally {
+      globals.destroy();
+    }
+    return py.FS.readFile('/tmp/pycode-backup.zip');
+  },
   async write(path: string, data: string | Uint8Array) {
     const dir = path.slice(0, path.lastIndexOf('/'));
     if (dir) py.FS.mkdirTree(dir);

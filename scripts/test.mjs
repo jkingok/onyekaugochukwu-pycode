@@ -64,6 +64,21 @@ console.log('\nSingle file (file://)');
   const top = await p.evaluate(() => (window.pycode.app.tree['/workspace'] ?? []).map((f) => f.name));
   check('sample files are created', ['data', 'examples', 'notebooks', 'welcome.py'].every((n) => top.includes(n)), top);
   check('opens on the welcome page, no tabs', await p.evaluate(() => !!document.querySelector('.welcome') && window.pycode.app.tabs.length === 0));
+  check('backup reminder appears after stored data changes', await p.$('.backup-banner') !== null);
+  const leavePrompt = await p.evaluate(() => {
+    const event = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(event);
+    return event.defaultPrevented;
+  });
+  check('changed data triggers the browser leave-site warning', leavePrompt);
+
+  const backupPath = resolve('test-output', `pycode-backup-${new Date().toISOString().slice(0, 10)}.zip`);
+  const downloads = await p.createCDPSession();
+  await downloads.send('Page.setDownloadBehavior', { behavior: 'allow', downloadPath: resolve('test-output') });
+  await p.evaluate(() => window.pycode.app.downloadAll());
+  await p.waitForFunction(() => !document.querySelector('.backup-banner'), { timeout: 30000 });
+  for (let i = 0; i < 100 && !existsSync(backupPath); i++) await sleep(100);
+  check('Download all creates a ZIP and clears the reminder', existsSync(backupPath) && statSync(backupPath).size > 0);
 
   // Terminal: run a script that asks for input.
   await typeTerm(p, 'python welcome.py');
