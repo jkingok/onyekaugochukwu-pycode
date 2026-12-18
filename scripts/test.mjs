@@ -211,6 +211,10 @@ console.log('\nSingle file (file://)');
 
   // Files survive a reload.
   await sleep(1500);
+  // There is now a dialog blocking us for being dirty
+  p.once('dialog', async (dialog) => {
+    await dialog.accept();
+  });
   await p.reload();
   await ready(p);
   const after = await p.evaluate(() => window.pycode.app.tree['/workspace'].map((f) => f.name));
@@ -338,6 +342,10 @@ console.log('\nWeb build over http (like GitHub Pages)');
     for (let i = 0; i < 100 && (await c.keys()).length < 20; i++) await new Promise((r) => setTimeout(r, 300));
   });
   await p.setOfflineMode(true);
+  // There is now a dialog blocking us for being dirty
+  p.once('dialog', async (dialog) => {
+    await dialog.accept();
+  });
   await p.reload();
   await ready(p).catch(() => {});
   check('works offline after the first visit', await p.evaluate(() => window.pycode?.app.status === 'ready'));
