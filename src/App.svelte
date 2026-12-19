@@ -1,6 +1,7 @@
 <script lang="ts">
   import Icon from './components/Icon.svelte';
   import Explorer from './components/Explorer.svelte';
+  import SourceControl from './components/SourceControl.svelte';
   import Help from './components/Help.svelte';
   import Welcome from './components/Welcome.svelte';
   import CodeEditor from './components/CodeEditor.svelte';
@@ -129,6 +130,7 @@
         <svg viewBox="0 0 64 64" width="28" height="28" aria-hidden="true"><path d="M31.5 9c-9 0-8.4 3.9-8.4 3.9v4.1h8.6v1.2H19.6S14 17.6 14 26.5s4.9 8.6 4.9 8.6h2.9V31s-.2-4.9 4.8-4.9h8.4s4.7.1 4.7-4.5v-7.7S40.4 9 31.5 9z" fill="#4f9cf7" /><path d="M32.5 55c9 0 8.4-3.9 8.4-3.9V47h-8.6v-1.2h12.1S50 46.4 50 37.5s-4.9-8.6-4.9-8.6h-2.9V33s.2 4.9-4.8 4.9H29s-4.7-.1-4.7 4.5v7.7S23.6 55 32.5 55z" fill="#f5c542" /></svg>
       </button>
       <button class="rail-btn" class:on={app.sideOpen && app.side === 'explorer'} onclick={() => showSide('explorer')} title="Explorer"><Icon name="files" size={21} /></button>
+      <button class="rail-btn" class:on={app.sideOpen && app.side === 'git'} onclick={() => showSide('git')} title="Source Control (Git)"><Icon name="branch" size={20} /></button>
       <button class="rail-btn" class:on={app.panelOpen && app.panel === 'terminal'} onclick={() => { app.panelOpen = !(app.panelOpen && app.panel === 'terminal'); app.panel = 'terminal'; }} title="Terminal (Ctrl+`)"><Icon name="terminal" size={20} /></button>
       <span class="grow"></span>
       {#if installPrompt}
@@ -140,7 +142,7 @@
 
     {#if app.sideOpen}
       <aside class="side" style="width:{sideWidth}px">
-        {#if app.side === 'explorer'}<Explorer />{:else}<Help />{/if}
+        {#if app.side === 'explorer'}<Explorer />{:else if app.side === 'git'}<SourceControl />{:else}<Help />{/if}
       </aside>
       <div class="vsplit" onpointerdown={(e) => drag(e, 'side')} role="separator" aria-orientation="vertical" aria-label="Resize"></div>
     {/if}

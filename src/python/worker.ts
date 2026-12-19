@@ -5,6 +5,9 @@
 // from disk can't fetch files itself. The user's files live in /workspace,
 // stored in IndexedDB so they survive reloads.
 import './worker-env';
+import '../git/buffer-shim';
+import { runGit, findRepos, repoStatus, headText, type GitFs } from '../git/git';
+import { emscriptenFs } from '../git/emfs';
 import { loadPyodide, type PyodideAPI } from 'pyodide';
 import createPyodideModule from 'pyodide/pyodide.asm.mjs';
 import kernelSource from './kernel.py?raw';
@@ -103,12 +106,18 @@ let kernel: any;
 let ready: Promise<void>;
 let syncTimer: ReturnType<typeof setTimeout> | null = null;
 
+let gitFsCache: GitFs | null = null;
+const gitFs = () => (gitFsCache ??= emscriptenFs(py.FS));
+
 function supportsStackSwitching() {
   return 'Suspending' in WebAssembly || 'Suspender' in WebAssembly;
 }
 
+// One save to IndexedDB at a time (overlapping saves make Pyodide print a warning).
+let syncChain: Promise<void> = Promise.resolve();
 function syncFs(): Promise<void> {
-  return new Promise((resolve) => py.FS.syncfs(false, () => resolve()));
+  syncChain = syncChain.then(() => new Promise<void>((resolve) => py.FS.syncfs(false, () => resolve())));
+  return syncChain;
 }
 
 function scheduleSync() {
@@ -385,6 +394,16 @@ json.dumps(state)
     py.runPython(`import os; os.chdir(${JSON.stringify(path)})`);
   },
   sync: () => syncFs(),
+
+  /* ---- git (isomorphic-git on the same files; remotes are folders, nothing leaves the browser) ---- */
+  async git(cwd: string, args: string[]) {
+    const r = await runGit(gitFs(), cwd, args);
+    await syncFs();
+    return r;
+  },
+  gitRepos: () => findRepos(gitFs()),
+  gitStatus: (dir: string) => repoStatus(gitFs(), dir),
+  gitHeadText: (dir: string, filepath: string) => headText(gitFs(), dir, filepath),
 
   /* ---- running code ---- */
   async runScript(path: string, argv: string[], t = 'term') {

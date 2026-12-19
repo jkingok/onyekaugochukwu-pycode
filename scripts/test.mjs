@@ -136,6 +136,45 @@ console.log('\nSingle file (file://)');
   check('tracebacks show without pycode internals', /ZeroDivisionError/.test(t) && !/_pycode|pycode-kernel|pyodide/.test(t.split('1/0"').pop()), t.slice(-600));
   await typeTerm(p, 'cd ..');
 
+  // Git: commits, a practice remote in the browser, a clone, push/pull and a merge conflict.
+  {
+    // shell.run returns null while an earlier typed command is still running; wait for it.
+    const sh = async (c) => {
+      for (let i = 0; i < 200; i++) {
+        const code = await p.evaluate((c) => window.pycode.terminal.shell.run(c), c);
+        if (code !== null) return code;
+        await sleep(100);
+      }
+      return null;
+    };
+    const write = (path, text) => p.evaluate(([a, b]) => window.pycode.python.call('write', a, b), [path, text]);
+    for (const c of ['git config --global user.name "Ada Student"', 'git config --global user.email ada@example.com', 'mkdir gitdemo', 'cd gitdemo', 'git init']) await sh(c);
+    await write('/workspace/gitdemo/app.py', 'print("v1")\n');
+    for (const c of ['git add app.py', 'git commit -m "First version"', 'git init --bare ~/.remotes/demo.git', 'git remote add origin ~/.remotes/demo.git', 'git push -u origin main', 'git clone ~/.remotes/demo.git ~/gitmate']) await sh(c);
+    t = await termText(p);
+    check('git: commit, push to an in-browser remote and clone it', /\(root-commit\) [0-9a-f]{7}\] First version/.test(t) && /\* \[new branch\]\s+main -> main/.test(t) && /Cloning into/.test(t), t.slice(-800));
+    await write('/workspace/gitmate/app.py', 'print("teammate")\n');
+    for (const c of ['cd ~/gitmate', 'git commit -am "Teammate change"', 'git push', 'cd ~/gitdemo']) await sh(c);
+    await write('/workspace/gitdemo/app.py', 'print("mine")\n');
+    await sh('git commit -am "My change"');
+    const rejected = await sh('git push');
+    const pulled = await sh('git pull');
+    const conflict = await p.evaluate(() => window.pycode.python.call('read', '/workspace/gitdemo/app.py'));
+    check('git: push is rejected until you pull, and pull shows a merge conflict', rejected === 1 && pulled === 1 && /<<<<<<< main[\s\S]*=======[\s\S]*>>>>>>> origin\/main/.test(conflict), conflict);
+    await write('/workspace/gitdemo/app.py', 'print("both")\n');
+    for (const c of ['git add app.py', 'git commit']) await sh(c);
+    const pushed = await sh('git push');
+    await sh('git log --oneline');
+    t = await termText(p);
+    check('git: resolve, commit the merge and push', pushed === 0 && /Merge remote-tracking branch 'origin\/main'/.test(t.split('git log --oneline').pop()), t.slice(-600));
+    await p.click('button[title="Source Control (Git)"]');
+    await p.waitForSelector('.scm .graph li');
+    const scm = await p.evaluate(() => document.querySelector('.scm')?.textContent ?? '');
+    check('Source Control pane shows the repository and its history', /Merge remote-tracking/.test(scm) && /Teammate change/.test(scm), scm.slice(0, 400));
+    await p.click('button[title="Explorer"]');
+    await sh('cd ~');
+  }
+
   // Script editor: open, IntelliSense, lint, Run button.
   await p.evaluate(() => window.pycode.python.call('write', '/workspace/demo.py', 'import json\n\nimport os\nprint(undefined_name)\n'));
   await p.evaluate(() => window.pycode.app.refreshAll());

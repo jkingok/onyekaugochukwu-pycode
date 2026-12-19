@@ -72,7 +72,9 @@ class AppState {
   tabs = $state<Tab[]>([]);
   active = $state<string | null>(null);
   sideOpen = $state(true);
-  side = $state<'explorer' | 'help'>('explorer');
+  side = $state<'explorer' | 'git' | 'help'>('explorer');
+  /** Bumped whenever files or Git state may have changed, so the Source Control view refreshes. */
+  gitVersion = $state(0);
   panelOpen = $state(true);
   panel = $state<'terminal' | 'plots' | 'variables' | 'problems'>('terminal');
   settings = $state<Settings>(load('settings', { theme: 'dark', fontSize: 14, autoSave: true, formatOnSave: false }));
@@ -189,6 +191,7 @@ class AppState {
   async refreshAll() {
     for (const dir of Object.keys(this.tree)) await this.refresh(dir);
     this.fileChanged++;
+    this.gitVersion++;
   }
 
   /** Bumped when files may have changed on disk, so open editors can reload. */
@@ -354,6 +357,7 @@ class AppState {
   }
 
   markBackupChanged() {
+    this.gitVersion++;
     this.backup = {
       changedAt: this.backup.changedAt ?? Date.now(),
       changeCount: this.backup.changeCount + 1,

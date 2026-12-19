@@ -41,10 +41,12 @@
   }
 
   const isActive = (p: string) => app.active === p;
+  // Git's own folders, hidden like VS Code does (use `ls -a` in the terminal to see them).
+  const HIDDEN = new Set(['.git', '.remotes']);
 </script>
 
 {#snippet tree(dir: string, depth: number)}
-  {#each app.tree[dir] ?? [] as f (f.name)}
+  {#each (app.tree[dir] ?? []).filter((f) => !HIDDEN.has(f.name)) as f (f.name)}
     {@const path = `${dir}/${f.name}`}
     {#if f.dir}
       <button
