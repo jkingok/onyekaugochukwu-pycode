@@ -25,6 +25,9 @@ const HELP = `${C.bold}pycode terminal${C.reset}  ${C.dim}(Python runs in your b
 
   ${C.cyan}ls${C.reset} [-a] [path]   ${C.cyan}cd${C.reset} path   ${C.cyan}pwd${C.reset}   ${C.cyan}cat${C.reset} file   ${C.cyan}head${C.reset}/${C.cyan}tail${C.reset} [-n N] file   ${C.cyan}wc${C.reset} [-l] file
   ${C.cyan}mkdir${C.reset} [-p] dir   ${C.cyan}touch${C.reset} file   ${C.cyan}rm${C.reset} [-r] path   ${C.cyan}cp${C.reset} from to   ${C.cyan}mv${C.reset} from to
+  ${C.cyan}git${C.reset} init | status | add | commit -m "msg" | log | branch | switch | merge | push | pull | clone
+       ${C.dim}(practice Git: remotes are folders in your browser, e.g. git init --bare ~/.remotes/class.git; see ${C.reset}${C.cyan}git help${C.reset}${C.dim})${C.reset}
+
   ${C.cyan}echo${C.reset} text   ${C.cyan}grep${C.reset} [-i] text [file]   ${C.cyan}open${C.reset} file   ${C.cyan}clear${C.reset}   ${C.cyan}history${C.reset}
 
   Redirect output with ${C.cyan}>${C.reset} or ${C.cyan}>>${C.reset}, and pipe into head, tail, grep or wc with ${C.cyan}|${C.reset}.
@@ -286,31 +289,37 @@ export class Shell {
   /* ---------------- running commands ---------------- */
 
   /** Runs a command as if typed (used by the editor's Run button). */
-  async run(command: string) {
+  async run(command: string): Promise<number | null> {
     if (this.mode !== 'prompt' || this.pendingInput) {
       app.toast('info', 'Wait for the current program to finish, or press Ctrl+C in the terminal.');
-      return;
+      return null;
     }
     this.term.write('\r\x1b[2K' + this.promptText() + command + '\r\n');
     this.history.push(command);
-    await this.execute(command);
+    return this.execute(command);
   }
 
-  private async execute(text: string) {
+  private async execute(text: string): Promise<number> {
     const trimmed = text.trim();
-    if (!trimmed) return this.prompt();
+    if (!trimmed) {
+      this.prompt();
+      return 0;
+    }
     this.mode = 'running';
+    let code = 0;
     try {
       for (const part of splitTop(trimmed, '&&')) {
-        const code = await this.pipeline(part);
+        code = await this.pipeline(part);
         if (code !== 0) break;
       }
     } catch (e: any) {
       this.write(`${C.red}${e?.message ?? e}${C.reset}\r\n`);
+      code = 1;
     }
     if (this.mode === 'running') this.mode = 'prompt';
     if (this.mode === 'prompt') this.prompt();
     else if (this.mode === 'repl') this.prompt();
+    return code;
   }
 
   private async pipeline(text: string): Promise<number> {
@@ -319,7 +328,8 @@ export class Shell {
     let last = stages[stages.length - 1];
     let redirect: { path: string; append: boolean } | null = null;
     const m = /^(.*?)\s*(>>?)\s*(\S+)\s*$/.exec(last);
-    if (m && !/^\s*python\s+-c/.test(last)) {
+    const balanced = (t: string) => t.split('"').length % 2 === 1 && t.split("'").length % 2 === 1;
+    if (m && !/^\s*python\s+-c/.test(last) && balanced(m[1])) {
       last = m[1];
       redirect = { path: this.resolve(unquote(m[3])), append: m[2] === '>>' };
       stages[stages.length - 1] = last;
@@ -566,6 +576,14 @@ export class Shell {
         return python.call('pip', args);
       case 'pytest':
         return this.python(['-m', 'pytest', '-p', 'no:cacheprovider', ...args], ctx);
+      case 'git': {
+        const r: { code: number; out: [boolean, string][]; changed: boolean } = await python.call('git', this.cwd, args);
+        // Git writes progress and hints to stderr; show those uncoloured, like a real terminal.
+        for (const [isErr, t] of r.out) (isErr ? this.write(t) : ctx.out(t));
+        app.markBackupChanged();
+        if (r.changed) await app.refreshAll();
+        return r.code;
+      }
       case 'exit':
         ctx.out('This terminal stays open; close the panel to hide it.\n');
         return 0;
@@ -620,7 +638,7 @@ export class Shell {
     const stem = word.slice(slash + 1);
     let options: string[] = [];
     if (isFirst && !dirPart) {
-      options = ['python', 'pip', 'pytest', 'ls', 'cd', 'pwd', 'cat', 'head', 'tail', 'mkdir', 'touch', 'rm', 'cp', 'mv', 'echo', 'grep', 'wc', 'open', 'clear', 'history', 'help'].filter((c) => c.startsWith(stem));
+      options = ['python', 'pip', 'pytest', 'git', 'ls', 'cd', 'pwd', 'cat', 'head', 'tail', 'mkdir', 'touch', 'rm', 'cp', 'mv', 'echo', 'grep', 'wc', 'open', 'clear', 'history', 'help'].filter((c) => c.startsWith(stem));
     } else {
       const dir = this.resolve(dirPart || '.');
       try {

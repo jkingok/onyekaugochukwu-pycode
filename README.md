@@ -5,6 +5,7 @@ Python for data science in the browser, with an editor that feels like VS Code. 
 - **Scripts:** a Monaco editor (the editor inside VS Code) with IntelliSense from Jedi (completions, hover help, signatures, go to definition), and linting and formatting from Ruff. Press **F5** to run the file in the terminal; `input()` works.
 - **Notebooks:** `.ipynb` files with code and Markdown cells, tables, charts and rich output, a Variables panel, and inline `input()`. Files are standard Jupyter format, so they open in Jupyter, VS Code and Colab.
 - **Terminal:** `python file.py args`, `python` (REPL), `python -m`, `pip install`, `pip list`, `pytest`, `ls`, `cd`, `cat`, `head`, `tail`, `grep`, `wc`, `mkdir`, `rm`, `cp`, `mv`, `echo`, pipes (`|`), `&&` and `>` / `>>` redirection. Type `help` in the terminal for the full list.
+- **Git practice:** a `git` command in the terminal (init, status, add, commit, log, diff, branch, switch, merge, remote, push, pull, fetch, clone and more) and a VS Code-style **Source Control** view on the left with staging, commit, sync, branches, merge conflicts and a commit graph. Each button in the view runs the matching `git` command in the terminal, so students learn the commands. It runs on [isomorphic-git](https://isomorphic-git.org) against the same files. "Remotes" are bare repositories in the browser (e.g. `git init --bare ~/.remotes/class.git`), so push, pull and clone work offline and nothing is sent to a server or proxy. Clone a remote into a second folder to practise working with a teammate.
 - **Packages:** numpy, pandas, Polars, DuckDB, pyarrow, matplotlib, seaborn, scipy, scikit-learn, statsmodels, openpyxl and pytest are bundled and work offline. Other pure-Python packages can be added with `pip install` while online.
 - **Files** are kept in the browser (IndexedDB) on the student's computer. Students can upload files (or drag and drop them) and download them from the Explorer. A top-of-page reminder offers a ZIP backup of all project files and pycode browser data whenever it has changed; closing the page then triggers the browser's standard leave-site warning. Backups can be restored from Settings & help; restoring replaces current files and saved browser data, with a confirmation when the workspace is not empty.
 
@@ -42,6 +43,7 @@ Every push to `main` runs `.github/workflows/deploy.yml`. It downloads the packa
 | Main-thread client | `src/python/client.ts` |
 | Editor, IntelliSense, Ruff | `src/editor/` |
 | Terminal shell | `src/terminal/shell.ts` |
+| Git (isomorphic-git in the Python worker, in-browser remotes) and Source Control view | `src/git/`, `src/components/SourceControl.svelte` |
 | Notebook | `src/components/Notebook.svelte`, `Output.svelte` |
 | Asset bundling (gzip, single-file embedding) | `vite.config.ts`, `src/lib/assets.ts` |
 | Service worker and PWA manifest | `scripts/after-build.mjs` |
