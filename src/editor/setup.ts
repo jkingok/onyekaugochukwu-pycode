@@ -215,7 +215,7 @@ monaco.languages.registerDocumentFormattingEditProvider('csharp', {
 export function languageFor(path: string): string {
   const ext = path.split('.').pop()?.toLowerCase() ?? '';
   return (
-    ({ cs: 'csharp', csx: 'csharp', csproj: 'xml', props: 'xml', targets: 'xml', xml: 'xml', config: 'xml', md: 'markdown', cfg: 'ini', ini: 'ini', toml: 'ini', sh: 'shell', yml: 'yaml', yaml: 'yaml' } as Record<string, string>)[ext] ??
+    ({ cs: 'csharp', csx: 'csharp', csproj: 'xml', props: 'xml', targets: 'xml', xml: 'xml', xaml: 'xml', config: 'xml', md: 'markdown', cfg: 'ini', ini: 'ini', toml: 'ini', sh: 'shell', yml: 'yaml', yaml: 'yaml' } as Record<string, string>)[ext] ??
     'plaintext'
   );
 }

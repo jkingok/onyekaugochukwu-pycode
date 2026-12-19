@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>XAML preview</title>
+  <base href="./" />
+  <link rel="stylesheet" href="loading-indicator.css" />
+  <style>html, body { margin: 0; height: 100%; background: #fff; }</style>
+</head>
+<body>
+  <div id="app">
+    <div class="loading-indicator-wrapper"><div class="loading-indicator">
+      <div class="loading-indicator-ball"></div><div class="loading-indicator-ball"></div><div class="loading-indicator-ball"></div><div class="loading-indicator-ball"></div>
+      <div class="loading-indicator-ball"></div><div class="loading-indicator-ball"></div><div class="loading-indicator-ball"></div><div class="loading-indicator-ball"></div>
+      <div class="loading-indicator-text"></div>
+    </div></div>
+  </div>
+  <div id="opensilver-root" style="position: relative; width: 100%; height: 100%; overflow: hidden"></div>
+  <script>
+    // The editor page posts { xaml } here; OpenSilver draws it. Replies { xamlPreview: 'ready' | 'rendered', error }.
+    (function () {
+      let pending = null;
+      let ready = false;
+      const reply = (msg) => parent !== window && parent.postMessage(msg, location.origin);
+      function flush() {
+        if (!ready || pending === null) return;
+        const error = DotNet.invokeMethod('XamlPreview', 'Render', pending);
+        pending = null;
+        reply({ xamlPreview: 'rendered', error });
+      }
+      addEventListener('message', (e) => {
+        if (e.origin !== location.origin || typeof e.data?.xaml !== 'string') return;
+        pending = e.data.xaml;
+        flush();
+      });
+      window.xamlPreviewReady = () => {
+        ready = true;
+        reply({ xamlPreview: 'ready' });
+        flush();
+      };
+    })();
+  </script>
+  <script src="libs/opensilver.js"></script>
+  <script src="_framework/blazor.webassembly.js"></script>
+</body>
+</html>

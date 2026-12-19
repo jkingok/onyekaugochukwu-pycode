@@ -7,3 +7,5 @@ test-output
 .DS_Store
 dotnet/bin
 dotnet/obj
+xaml/bin
+xaml/obj

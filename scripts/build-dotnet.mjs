@@ -1,5 +1,6 @@
 // Builds the C# engine (dotnet/CSharpCode.Engine.csproj) for the browser and
 // copies its files into vendor/dotnet/, where the Vite build picks them up.
+// Then builds the XAML preview (xaml/XamlPreview.csproj, OpenSilver) into vendor/xaml/.
 // Needs the .NET 10 SDK (https://dotnet.microsoft.com/download).
 import { execFileSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, readdirSync, rmSync, statSync } from 'node:fs';
@@ -33,3 +34,14 @@ for (const f of files) {
   bytes += statSync(join(framework, f)).size;
 }
 console.log(`build-dotnet: ${files.length} files, ${(bytes / 1e6).toFixed(1)} MB, in ${dest}/`);
+
+// The XAML preview: a separate OpenSilver app, served as is at xaml/ by the hosted build.
+const xamlOut = 'vendor/xaml-publish';
+rmSync(xamlOut, { recursive: true, force: true });
+execFileSync(dotnet, ['publish', 'xaml/XamlPreview.csproj', '-c', 'Release', '-o', xamlOut, '-nologo'], {
+  stdio: 'inherit',
+  env: { ...process.env, DOTNET_CLI_TELEMETRY_OPTOUT: '1', DOTNET_NOLOGO: '1' },
+});
+rmSync('vendor/xaml', { recursive: true, force: true });
+cpSync(join(xamlOut, 'wwwroot'), 'vendor/xaml', { recursive: true });
+console.log('build-dotnet: XAML preview in vendor/xaml/');
