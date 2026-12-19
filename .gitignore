@@ -7,3 +7,7 @@ test-output
 .DS_Store
 dotnet/bin
 dotnet/obj
+xaml/bin
+xaml/obj
+# Copied in by the OpenSilver build
+xaml/wwwroot/libs

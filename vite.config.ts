@@ -1,9 +1,9 @@
 import { defineConfig, type Plugin } from 'vite';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
 import { viteSingleFile } from 'vite-plugin-singlefile';
-import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { gzipSync } from 'node:zlib';
-import { resolve } from 'node:path';
+import { join, relative, resolve } from 'node:path';
 
 /**
  * Engine files: .NET's WebAssembly runtime, its libraries and Roslyn, from
@@ -74,11 +74,39 @@ function engineAssets(single: boolean): Plugin {
   };
 }
 
+/**
+ * The XAML preview (OpenSilver, see xaml/): copied as is to xaml/ in the web
+ * build and served from vendor/xaml by the dev server. The single file leaves it out.
+ */
+const XAML = 'vendor/xaml';
+function xamlPreview(): Plugin {
+  const files = (dir: string): string[] =>
+    !existsSync(dir) ? [] : readdirSync(dir).flatMap((f) => (statSync(join(dir, f)).isDirectory() ? files(join(dir, f)) : [join(dir, f)]));
+  return {
+    name: 'csharpcode-xaml-preview',
+    generateBundle() {
+      for (const f of files(XAML)) this.emitFile({ type: 'asset', fileName: 'xaml/' + relative(XAML, f).replace(/\\/g, '/'), source: readFileSync(f) });
+    },
+    configureServer(server) {
+      server.middlewares.use((req, res, next) => {
+        let path = decodeURIComponent((req.url ?? '').split('?')[0]);
+        if (!path.startsWith('/xaml/')) return next();
+        if (path.endsWith('/')) path += 'index.html';
+        const file = join(XAML, path.slice('/xaml/'.length));
+        if (!existsSync(file) || !statSync(file).isFile()) return next();
+        const types: Record<string, string> = { html: 'text/html', js: 'text/javascript', css: 'text/css', wasm: 'application/wasm', json: 'application/json' };
+        res.setHeader('Content-Type', types[file.split('.').pop()!] ?? 'application/octet-stream');
+        res.end(readFileSync(file));
+      });
+    },
+  };
+}
+
 export default defineConfig(({ mode }) => {
   const single = mode === 'single';
   return {
     base: './',
-    plugins: [svelte(), engineAssets(single), ...(single ? [viteSingleFile({ removeViteModuleLoader: true })] : [])],
+    plugins: [svelte(), engineAssets(single), ...(single ? [] : [xamlPreview()]), ...(single ? [viteSingleFile({ removeViteModuleLoader: true })] : [])],
     // Classic workers: Chrome refuses module workers on pages opened from disk.
     worker: { format: 'iife', rollupOptions: { output: { codeSplitting: false } } },
     build: {

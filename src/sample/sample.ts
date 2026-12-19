@@ -214,6 +214,35 @@ foreach (var city in customers.GroupBy(c => c.City).OrderByDescending(g => g.Cou
 }
 `;
 
+  files['examples/xaml/MainWindow.xaml'] = `<!-- XAML practice: change anything and the preview on the right redraws.
+     WPF-style XAML, drawn by OpenSilver. Code-behind (Click handlers) doesn't run here. -->
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Naija Mart" Background="#FFF8E7">
+    <Grid Margin="20">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <TextBlock Text="Naija Mart" FontSize="28" FontWeight="Bold" Foreground="#2E7D32" />
+
+        <StackPanel Grid.Row="1" Margin="0,16,0,0">
+            <TextBlock Text="Customer name" />
+            <TextBox x:Name="NameBox" Text="Ada" Width="240" HorizontalAlignment="Left" Margin="0,4,0,12" />
+            <CheckBox Content="Deliver to my address" IsChecked="True" />
+            <TextBlock Text="{Binding Text, ElementName=NameBox, StringFormat='Hello, {0}!'}" Margin="0,12,0,0" FontSize="16" />
+        </StackPanel>
+
+        <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right">
+            <Button Content="Cancel" Width="90" Margin="0,0,8,0" />
+            <Button Content="Place order" Width="110" FontWeight="Bold" />
+        </StackPanel>
+    </Grid>
+</Window>
+`;
+
   files['examples/revenue.cs'] = `// Revenue per product category: joining two CSV files with LINQ.
 // Run it with F5.
 

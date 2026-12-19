@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk.BlazorWebAssembly">
+  <!--
+    The XAML preview: OpenSilver (WPF/Silverlight XAML on WebAssembly) parses
+    the XAML file open in the editor with XamlReader.Load and draws it.
+    scripts/build-xaml.mjs publishes it into vendor/xaml/, and the hosted
+    build serves it at xaml/, shown in an iframe beside the editor.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0-browser</TargetFramework>
+    <OpenSilverType>8</OpenSilverType>
+    <OpenSilverDialect>Wpf</OpenSilverDialect>
+    <!-- XamlReader finds controls by name at run time, so nothing is trimmed away. -->
+    <PublishTrimmed>false</PublishTrimmed>
+    <DisableImplicitNamespaceImports>true</DisableImplicitNamespaceImports>
+    <Nullable>disable</Nullable>
+    <DebugType>none</DebugType>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <!-- Real error messages ("Data at the root level is invalid"), not resource keys. -->
+    <UseSystemResourceKeys>false</UseSystemResourceKeys>
+    <CompressionEnabled>false</CompressionEnabled>
+    <WasmFingerprintAssets>false</WasmFingerprintAssets>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.AspNetCore.Components.WebAssembly" Version="10.0.16" />
+    <PackageReference Include="OpenSilver" Version="3.4.1" />
+    <PackageReference Include="OpenSilver.WebAssembly" Version="3.4.1" />
+  </ItemGroup>
+</Project>

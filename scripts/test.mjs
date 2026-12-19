@@ -281,6 +281,33 @@ console.log('\nWeb build over http (like GitHub Pages)');
     check('NuGet packages work (Humanizer, with en-US culture data)', /some title here\s*\nthree/.test(t), t.slice(-600));
   } else check('dotnet add package downloads from nuget.org', false, t.slice(-400));
 
+  // XAML practice: OpenSilver draws the open .xaml file and redraws as it changes.
+  await p.evaluate(() => window.csharpcode.app.open('/workspace/examples/xaml/MainWindow.xaml'));
+  const previewText = () => p.evaluate(() => document.querySelector('.preview iframe')?.contentDocument?.getElementById('opensilver-root')?.innerText ?? '');
+  const waitPreview = async (re, timeout) => {
+    const t0 = Date.now();
+    while (Date.now() - t0 < timeout && !re.test(await previewText())) await sleep(300);
+    return previewText();
+  };
+  let xamlText = await waitPreview(/Hello, Ada!/, 120000);
+  check('XAML preview draws the sample window, with a binding', /Naija Mart/.test(xamlText) && /Hello, Ada!/.test(xamlText) && /Place order/.test(xamlText), xamlText);
+  // Change the file the way a script run would: the clean editor reloads it and the preview follows.
+  const xamlPath = '/workspace/examples/xaml/MainWindow.xaml';
+  const original = await p.evaluate((f) => window.csharpcode.dotnet.call('read', f), xamlPath);
+  const rewrite = (text) => p.evaluate(async (f, t) => {
+    await window.csharpcode.app.writeFile(f, t);
+    window.csharpcode.app.fileChanged++;
+  }, xamlPath, text);
+  await rewrite(original.replace('<TextBlock Text="Customer name"', '<TextBlok Text="Customer name"'));
+  await p.waitForSelector('.preview-error', { timeout: 10000 }).catch(() => {});
+  const xamlError = await p.evaluate(() => document.querySelector('.preview-error')?.textContent ?? '');
+  check('XAML preview reports a parse error and keeps the last good drawing', xamlError.length > 0 && /Naija Mart/.test(await previewText()), xamlError);
+  await rewrite(original.replace('Place order', 'Order now'));
+  await waitPreview(/Order now/, 10000);
+  await p.waitForFunction(() => !document.querySelector('.preview-error'), { timeout: 10000 }).catch(() => {});
+  check('XAML preview redraws and clears the error once the XAML is valid again', (await p.evaluate(() => !document.querySelector('.preview-error'))) && /Order now/.test(await previewText()));
+  await p.screenshot({ path: 'test-output/xaml-preview.png' });
+
   // Offline: wait for the precache, then reload with the network off.
   await p.evaluate(async () => {
     const keys = await caches.keys();

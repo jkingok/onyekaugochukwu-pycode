@@ -8,6 +8,7 @@ csharpcode is the C# sibling of [pycode](https://github.com/onyekaugochukwu/pyco
 - **Console programs work like they do in a real terminal:** `Console.ReadLine`, `Console.ReadKey` (arrow keys too), `Console.KeyAvailable`, colours, `Console.Clear`, `SetCursorPosition`, `CursorVisible` and `WindowWidth`. .NET for WebAssembly doesn't support these out of the box, so csharpcode adds them (see below).
 - **Terminal:** `dotnet run file.cs args`, `dotnet run` (a folder of `.cs` files), `dotnet build`, `dotnet test` (xUnit-style `[Fact]`, `[Theory]`, `[InlineData]` and `Assert`), `dotnet add package`, `dotnet new console`, `csharp` (interactive C#), `ls`, `cd`, `cat`, `head`, `tail`, `grep`, `wc`, `mkdir`, `rm`, `cp`, `mv`, `echo`, pipes (`|`), `&&` and `>` / `>>` redirection. Type `help` in the terminal for the full list.
 - **NuGet packages:** `dotnet add package Humanizer.Core` (or a `#:package` line at the top of a file, as in .NET 10's file-based programs) downloads the package from nuget.org while online. After that it works offline.
+- **XAML practice:** open a `.xaml` file and a live preview draws it beside the editor as you type. WPF itself can't run in a browser, so the preview uses [OpenSilver](https://opensilver.net), an open-source reimplementation of WPF/Silverlight XAML on WebAssembly (the engine behind [XAML.io](https://xaml.io)). It covers the common layout panels and controls; event handlers and code-behind aren't run. Hosted site only: the single file leaves it out to stay small.
 - **Files** are kept in the browser (IndexedDB) on the student's computer, with upload, download, drag and drop, and ZIP backups exactly as in pycode.
 
 ## How it works
@@ -64,6 +65,7 @@ Every push to `main` runs `.github/workflows/deploy.yml`. It builds the C# engin
 | Editor and IntelliSense | `src/editor/` |
 | Terminal shell | `src/terminal/shell.ts` |
 | Asset bundling (gzip, single-file embedding) | `vite.config.ts`, `src/lib/assets.ts`, `scripts/build-dotnet.mjs` |
+| XAML preview (OpenSilver; parses the open `.xaml` file with `XamlReader.Load`) | `xaml/`, `src/components/CodeEditor.svelte` |
 | Service worker and PWA manifest | `scripts/after-build.mjs` |
 
 ## License
